@@ -34,8 +34,8 @@
 
 ## Git record
 
-- Commit: `128cc1a` (`Add v0.2.0 workflow clipboard`)
-- Push: `origin/main` updated to `128cc1a`
+- Git commits: implementation + evidence follow-up recorded locally
+- Push: completed to `origin/main`
 
 ## Pending evidence
 
