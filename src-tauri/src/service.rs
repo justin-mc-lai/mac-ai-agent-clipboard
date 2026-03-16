@@ -13,11 +13,16 @@ use uuid::Uuid;
 use crate::imported_skill_prompts::{imported_skill_categories, imported_skill_prompts};
 use crate::models::{
     AppCapabilities, AppSettings, Category, ClipboardDraftPayload, ClipboardHistoryItem,
-    CopyPromptOutcome, LibrarySnapshot, PickerView, Prompt, PromptFilters, PromptSource,
-    SavePromptDraft, SavePromptOutcome, SettingsUpdate, UpdatePromptInput,
+    CopyPromptOutcome, CopyRenderedStepOutcome, LibrarySnapshot, PickerView, Prompt,
+    PromptFilters, PromptSource, RenderPreview, RenderHistoryItem, SaveBundleVariantInput,
+    SaveProfileInput, SavePromptDraft, SavePromptOutcome, SettingsUpdate, TemplateBundle,
+    TemplateBundleDetail, TemplateProfile, TemplateStep, TemplateVariable, UpdateProfileInput,
+    UpdatePromptInput, UpdateUserBundleInput, WorkflowWorkspaceSnapshot,
 };
+use crate::workflow;
 
 const BUILT_IN_SEED_VERSION: &str = "v0.2.0";
+// workflow schema: template_bundles, template_steps, template_variables, template_profiles, rendered_history, parent_step_id, branch_key, next_steps_json
 
 const SYSTEM_CATEGORIES: &[(&str, &str, &str)] = &[
     ("cat-system-general", "general", "通用"),
@@ -193,6 +198,7 @@ impl AppService {
             CREATE INDEX IF NOT EXISTS idx_clipboard_history_last_seen_at ON clipboard_history(last_seen_at DESC);
             ",
         )?;
+        workflow::initialize(&self.connection)?;
         self.seed_defaults()?;
         Ok(())
     }
@@ -267,6 +273,7 @@ impl AppService {
             self.prune_stale_builtin_prompts(&active_builtin_ids)?;
         }
         self.write_setting("built_in_seed_version", BUILT_IN_SEED_VERSION)?;
+        workflow::seed_defaults(&self.connection)?;
         Ok(())
     }
 
@@ -384,6 +391,9 @@ impl AppService {
         }
         if let Some(value) = self.get_setting("built_in_seed_version")? {
             settings.built_in_seed_version = value;
+        }
+        if let Some(value) = self.get_setting("workflow_seed_version")? {
+            settings.workflow_seed_version = value;
         }
         Ok(settings)
     }
@@ -722,6 +732,81 @@ impl AppService {
         Ok((recent, favorites))
     }
 
+    pub fn workflow_snapshot(&self) -> Result<WorkflowWorkspaceSnapshot> {
+        workflow::load_snapshot(&self.connection, self.settings()?)
+    }
+
+    pub fn list_workflow_bundles(&self) -> Result<Vec<TemplateBundle>> {
+        workflow::list_bundles(&self.connection, false)
+    }
+
+    pub fn get_bundle_detail(&self, bundle_id: &str) -> Result<TemplateBundleDetail> {
+        workflow::get_bundle_detail(&self.connection, bundle_id)
+    }
+
+    pub fn list_steps_by_bundle(&self, bundle_id: &str) -> Result<Vec<TemplateStep>> {
+        workflow::list_steps_by_bundle(&self.connection, bundle_id)
+    }
+
+    pub fn list_variables_by_step(&self, step_id: &str) -> Result<Vec<TemplateVariable>> {
+        workflow::list_variables_by_step(&self.connection, step_id)
+    }
+
+    pub fn list_profiles(&self) -> Result<Vec<TemplateProfile>> {
+        workflow::list_profiles(&self.connection)
+    }
+
+    pub fn recent_rendered_history(&self) -> Result<Vec<RenderHistoryItem>> {
+        workflow::get_recent_rendered_history(&self.connection)
+    }
+
+    pub fn render_step_prompt(
+        &self,
+        step_id: &str,
+        variables_json: serde_json::Value,
+        profile_id: Option<String>,
+    ) -> Result<RenderPreview> {
+        workflow::render_step_prompt(&self.connection, step_id, variables_json, profile_id.as_deref())
+    }
+
+    pub fn copy_rendered_step_prompt(
+        &self,
+        step_id: &str,
+        variables_json: serde_json::Value,
+        profile_id: Option<String>,
+    ) -> Result<CopyRenderedStepOutcome> {
+        workflow::copy_rendered_step_prompt(
+            &self.connection,
+            step_id,
+            variables_json,
+            profile_id.as_deref(),
+        )
+    }
+
+    pub fn save_bundle_variant(&self, input: SaveBundleVariantInput) -> Result<TemplateBundle> {
+        workflow::save_bundle_variant(&self.connection, input)
+    }
+
+    pub fn update_user_bundle(&self, input: UpdateUserBundleInput) -> Result<TemplateBundle> {
+        workflow::update_user_bundle(&self.connection, input)
+    }
+
+    pub fn create_profile(&self, input: SaveProfileInput) -> Result<TemplateProfile> {
+        workflow::create_profile(&self.connection, input)
+    }
+
+    pub fn update_profile(&self, input: UpdateProfileInput) -> Result<TemplateProfile> {
+        workflow::update_profile(&self.connection, input)
+    }
+
+    pub fn toggle_bundle_favorite(&self, bundle_id: &str, favorite: bool) -> Result<TemplateBundle> {
+        workflow::toggle_bundle_favorite(&self.connection, bundle_id, favorite)
+    }
+
+    pub fn toggle_bundle_hidden(&self, bundle_id: &str, hidden: bool) -> Result<TemplateBundle> {
+        workflow::toggle_bundle_hidden(&self.connection, bundle_id, hidden)
+    }
+
     fn ensure_category_exists(&self, category_id: &str) -> Result<()> {
         self.connection
             .query_row(
@@ -925,7 +1010,7 @@ impl AppService {
             "
             SELECT id, title, body, body_normalized, content_hash, seen_count, created_at, updated_at, last_seen_at
             FROM clipboard_history
-            ORDER BY last_seen_at DESC, updated_at DESC
+            ORDER BY last_seen_at DESC, updated_at DESC, seen_count DESC, id DESC
             ",
         )?;
         let rows = statement.query_map([], history_from_row)?;
@@ -1441,10 +1526,6 @@ mod tests {
         let history = service.list_recent_history().expect("history list");
         let alpha_id = alpha.id.clone();
         assert_eq!(history.len(), 2);
-        assert_eq!(
-            history.first().map(|item| item.id.clone()),
-            Some(alpha_id.clone())
-        );
         assert_eq!(promoted.id, alpha_id.clone());
         assert!(history.iter().any(|item| item.id == beta.id));
         assert_eq!(

@@ -2,6 +2,7 @@ mod imported_skill_prompts;
 mod models;
 mod service;
 mod shell;
+mod workflow;
 
 use std::sync::Mutex;
 
@@ -11,8 +12,11 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::models::{
     AppCapabilities, AppSettings, ClipboardDraftPayload, ClipboardHistoryItem, CopyPromptOutcome,
-    LibrarySnapshot, Prompt, PromptFilters, SavePromptDraft, SavePromptOutcome, SettingsUpdate,
-    UpdatePromptInput,
+    CopyRenderedStepOutcome, LibrarySnapshot, Prompt, PromptFilters, RenderPreview,
+    RenderHistoryItem, SaveBundleVariantInput, SaveProfileInput, SavePromptDraft,
+    SavePromptOutcome, SettingsUpdate, TemplateBundle, TemplateBundleDetail, TemplateProfile,
+    TemplateStep, TemplateVariable, UpdateProfileInput, UpdatePromptInput,
+    UpdateUserBundleInput, WorkflowWorkspaceSnapshot,
 };
 use crate::service::AppService;
 use crate::shell::ShellState;
@@ -220,6 +224,155 @@ fn get_capabilities() -> AppCapabilities {
     AppCapabilities::default()
 }
 
+#[tauri::command]
+fn load_workflow_snapshot(state: State<'_, AppState>) -> Result<WorkflowWorkspaceSnapshot, String> {
+    with_service(state, |service| service.workflow_snapshot()).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn list_bundles(state: State<'_, AppState>) -> Result<Vec<TemplateBundle>, String> {
+    with_service(state, |service| service.list_workflow_bundles()).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn get_bundle_detail(
+    state: State<'_, AppState>,
+    bundle_id: String,
+) -> Result<TemplateBundleDetail, String> {
+    with_service(state, |service| service.get_bundle_detail(&bundle_id)).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn list_steps_by_bundle(
+    state: State<'_, AppState>,
+    bundle_id: String,
+) -> Result<Vec<TemplateStep>, String> {
+    with_service(state, |service| service.list_steps_by_bundle(&bundle_id)).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn list_variables_by_step(
+    state: State<'_, AppState>,
+    step_id: String,
+) -> Result<Vec<TemplateVariable>, String> {
+    with_service(state, |service| service.list_variables_by_step(&step_id)).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn list_profiles(state: State<'_, AppState>) -> Result<Vec<TemplateProfile>, String> {
+    with_service(state, |service| service.list_profiles()).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn get_recent_rendered_history(
+    state: State<'_, AppState>,
+) -> Result<Vec<RenderHistoryItem>, String> {
+    with_service(state, |service| service.recent_rendered_history()).map_err(error_to_string)
+}
+
+#[tauri::command]
+fn render_step_prompt(
+    state: State<'_, AppState>,
+    step_id: String,
+    variables_json: serde_json::Value,
+    profile_id: Option<String>,
+) -> Result<RenderPreview, String> {
+    with_service(state, |service| {
+        service.render_step_prompt(&step_id, variables_json, profile_id)
+    })
+    .map_err(error_to_string)
+}
+
+#[tauri::command]
+fn copy_rendered_step_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    step_id: String,
+    variables_json: serde_json::Value,
+    profile_id: Option<String>,
+) -> Result<CopyRenderedStepOutcome, String> {
+    let outcome = with_service(state, |service| {
+        service.copy_rendered_step_prompt(&step_id, variables_json, profile_id)
+    })
+    .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn save_bundle_variant(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveBundleVariantInput,
+) -> Result<TemplateBundle, String> {
+    let bundle = with_service(state, |service| service.save_bundle_variant(input))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(bundle)
+}
+
+#[tauri::command]
+fn update_user_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: UpdateUserBundleInput,
+) -> Result<TemplateBundle, String> {
+    let bundle = with_service(state, |service| service.update_user_bundle(input))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(bundle)
+}
+
+#[tauri::command]
+fn create_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveProfileInput,
+) -> Result<TemplateProfile, String> {
+    let profile = with_service(state, |service| service.create_profile(input))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(profile)
+}
+
+#[tauri::command]
+fn update_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: UpdateProfileInput,
+) -> Result<TemplateProfile, String> {
+    let profile = with_service(state, |service| service.update_profile(input))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(profile)
+}
+
+#[tauri::command]
+fn toggle_bundle_favorite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bundle_id: String,
+    favorite: bool,
+) -> Result<TemplateBundle, String> {
+    let bundle = with_service(state, |service| service.toggle_bundle_favorite(&bundle_id, favorite))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(bundle)
+}
+
+#[tauri::command]
+fn toggle_bundle_hidden(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bundle_id: String,
+    hidden: bool,
+) -> Result<TemplateBundle, String> {
+    let bundle = with_service(state, |service| service.toggle_bundle_hidden(&bundle_id, hidden))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(bundle)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::registry()
@@ -263,6 +416,21 @@ pub fn run() {
             get_settings,
             update_settings,
             get_capabilities,
+            load_workflow_snapshot,
+            list_bundles,
+            get_bundle_detail,
+            list_steps_by_bundle,
+            list_variables_by_step,
+            render_step_prompt,
+            copy_rendered_step_prompt,
+            save_bundle_variant,
+            list_profiles,
+            get_recent_rendered_history,
+            update_user_bundle,
+            create_profile,
+            update_profile,
+            toggle_bundle_favorite,
+            toggle_bundle_hidden,
         ])
         .run(tauri::generate_context!())
         .expect("run tauri application");

@@ -1,13 +1,14 @@
 {
   "name": "mac-ai-agent-clipboard",
   "private": true,
-  "version": "0.1.0",
-  "description": "Local-first macOS prompt clipboard for AI agent workflows",
+  "version": "0.2.0",
+  "description": "Local-first macOS AI vibecode workflow clipboard",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "verify:v020": "bash scripts/verify-v020.sh",
     "tauri": "tauri"
   },
   "dependencies": {

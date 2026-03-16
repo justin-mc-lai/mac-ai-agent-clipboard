@@ -1,756 +1,1485 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 
-type PromptSource = "built_in" | "user_saved";
-type TabId = "recent" | `category:${string}`;
-
-type ClipboardHistoryItem = {
-  id: string;
-  title: string;
-  body: string;
-  bodyNormalized: string;
-  contentHash: string;
-  seenCount: number;
-  createdAt: string;
-  updatedAt: string;
-  lastSeenAt: string;
-};
-
-type Prompt = {
-  id: string;
-  title: string;
-  body: string;
-  categoryId: string;
-  categoryName: string;
-  tags: string[];
-  favorite: boolean;
-  source: PromptSource;
-  sourcePromptId?: string | null;
-  isHidden: boolean;
-  usageCount: number;
-  duplicateHits: number;
-  updatedAt: string;
-  lastCopiedAt?: string | null;
-};
-
-type Category = {
-  id: string;
-  name: string;
-  source: string;
-  isDeletable: boolean;
-};
+type ViewId = "recent" | "bundles" | "templates" | "map" | "profiles" | "settings";
+type PackFilter = "all" | "official" | "personal_example" | "user" | "favorites";
+type TemplateSource = "built_in" | "user";
+type BundleKind = "official" | "personal_example" | "user";
+type VariableKind = "text" | "textarea" | "path" | "enum" | "boolean";
 
 type AppSettings = {
   pickerHotkey: string;
   saveHotkey: string;
   defaultCategoryId: string;
   builtInSeedVersion: string;
+  workflowSeedVersion: string;
 };
 
-type ClipboardDraft = {
+type TemplateVariableOption = {
+  label: string;
+  value: string;
+};
+
+type TemplateBundle = {
+  id: string;
   title: string;
-  body: string;
+  description: string;
   categoryId: string;
+  toolchain: string;
   tags: string[];
+  source: TemplateSource;
+  bundleKind: BundleKind;
+  sourceBundleId?: string | null;
   favorite: boolean;
+  isHidden: boolean;
+  sortOrder: number;
+  stepCount: number;
+  variableCount: number;
+  createdAt: string;
+  updatedAt: string;
 };
 
-type LibrarySnapshot = {
-  recentHistory: ClipboardHistoryItem[];
-  prompts: Prompt[];
-  categories: Category[];
+type TemplateStep = {
+  id: string;
+  bundleId: string;
+  stepKey: string;
+  title: string;
+  description: string;
+  promptBody: string;
+  promptRenderMode: string;
+  triggerType: string;
+  copyMode: string;
+  recommendedOrder: number;
+  parentStepId?: string | null;
+  branchKey?: string | null;
+  branchLabel?: string | null;
+  nextSteps: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+type TemplateVariable = {
+  id: string;
+  stepId: string;
+  variableKey: string;
+  label: string;
+  kind: VariableKind;
+  required: boolean;
+  defaultValue: string;
+  options: TemplateVariableOption[];
+  helpText: string;
+  example: string;
+  validationRule: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type TemplateProfile = {
+  id: string;
+  title: string;
+  scope: "global" | "project";
+  repoPath: string;
+  defaults: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type RenderPreview = {
+  renderedBody: string;
+  missingRequired: string[];
+  warnings: string[];
+  resolvedVariables: Record<string, string>;
+  canCopy: boolean;
+};
+
+type RenderHistoryItem = {
+  id: string;
+  bundleId?: string | null;
+  bundleTitle?: string | null;
+  stepId?: string | null;
+  stepTitle?: string | null;
+  profileId?: string | null;
+  profileTitle?: string | null;
+  variables: Record<string, string>;
+  renderedBody: string;
+  copiedAt: string;
+};
+
+type WorkflowWorkspaceSnapshot = {
+  bundles: TemplateBundle[];
+  steps: TemplateStep[];
+  variables: TemplateVariable[];
+  profiles: TemplateProfile[];
+  recentRenders: RenderHistoryItem[];
   settings: AppSettings;
 };
 
-type SavePromptOutcome = {
-  status: "created" | "deduped";
-  prompt: Prompt;
+type CopyRenderedStepOutcome = {
+  preview: RenderPreview;
+  historyItem: RenderHistoryItem;
+  clipboardText: string;
 };
 
-type UpdatePromptInput = {
+type VariantStepForm = {
   id: string;
   title: string;
-  body: string;
-  categoryId: string;
-  tags: string[];
-  favorite: boolean;
+  description: string;
+  promptBody: string;
+  triggerType: string;
+  copyMode: string;
 };
 
-const OPEN_SAVE_DRAFT_EVENT = "shell:open-save-draft";
-const OPEN_SETTINGS_EVENT = "shell:open-settings";
-const LIBRARY_CHANGED_EVENT = "shell:library-changed";
-const DEFAULT_STATUS = "应用运行期间会自动记录新的 Command+C 文本，按内容去重存储在本地。";
+type AppState = {
+  snapshot: WorkflowWorkspaceSnapshot | null;
+  view: ViewId;
+  search: string;
+  packFilter: PackFilter;
+  toolchainFilter: string;
+  selectedBundleId: string | null;
+  selectedStepId: string | null;
+  selectedProfileId: string | null;
+  profileEditorId: string | null;
+  formValues: Record<string, string>;
+  preview: RenderPreview | null;
+  previewToken: number;
+  previewTimer: number | null;
+  status: string;
+  variantEditingBundleId: string | null;
+};
 
-const state = {
-  snapshot: undefined as LibrarySnapshot | undefined,
-  activeTab: "recent" as TabId,
+const NAV_ITEMS: Array<{ id: ViewId; label: string; summary: string }> = [
+  { id: "recent", label: "Recently Used", summary: "Replay the latest rendered prompts and filled variable sets." },
+  { id: "bundles", label: "Workflow Bundles", summary: "Browse official generic packs plus personal example packs." },
+  { id: "templates", label: "Templates", summary: "Flatten every workflow step into a searchable prompt template list." },
+  { id: "map", label: "Workflow Map", summary: "Read the branch structure before choosing the next step." },
+  { id: "profiles", label: "Profiles", summary: "Store repo, branch, and docs defaults for faster fill-before-copy." },
+  { id: "settings", label: "Settings", summary: "Review hotkeys, seed versions, and local-first boundaries." },
+];
+
+const PACK_FILTERS: Array<{ id: PackFilter; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "official", label: "Official" },
+  { id: "personal_example", label: "Examples" },
+  { id: "user", label: "My variants" },
+  { id: "favorites", label: "Favorites" },
+];
+
+const PROFILE_DEFAULT_KEYS = [
+  "repo_path",
+  "docs_root",
+  "prd_path",
+  "branch_name",
+  "service_name",
+  "version",
+  "ticket_id",
+  "feature_name",
+] as const;
+
+const state: AppState = {
+  snapshot: null,
+  view: "bundles",
   search: "",
-  sidebarOpen: true,
-  saveMode: "create" as "create" | "edit",
-  editingPromptId: "",
+  packFilter: "all",
+  toolchainFilter: "all",
+  selectedBundleId: null,
+  selectedStepId: null,
+  selectedProfileId: null,
+  profileEditorId: null,
+  formValues: {},
+  preview: null,
+  previewToken: 0,
+  previewTimer: null,
+  status: "Loading workflow snapshot…",
+  variantEditingBundleId: null,
 };
 
-const appShellEl = document.querySelector<HTMLElement>(".app-shell")!;
-const sidebarEl = document.querySelector<HTMLElement>(".sidebar")!;
-const sidebarBackdropEl = document.querySelector<HTMLElement>("#sidebar-backdrop")!;
-const tabStripEl = document.querySelector<HTMLElement>("#tab-strip")!;
-const listEl = document.querySelector<HTMLElement>("#prompt-list")!;
-const listTitleEl = document.querySelector<HTMLElement>("#list-title")!;
-const listLabelEl = document.querySelector<HTMLElement>("#active-tab-label")!;
-const listSummaryEl = document.querySelector<HTMLElement>("#list-summary")!;
-const searchEl = document.querySelector<HTMLInputElement>("#search-input")!;
-const toggleSidebarEl = document.querySelector<HTMLButtonElement>("#toggle-sidebar")!;
-const savePanelEl = document.querySelector<HTMLDialogElement>("#save-panel")!;
-const settingsPanelEl = document.querySelector<HTMLDialogElement>("#settings-panel")!;
-const categoryPanelEl = document.querySelector<HTMLDialogElement>("#category-panel")!;
-const statusEl = document.querySelector<HTMLElement>("#status-text")!;
-const saveFormEl = document.querySelector<HTMLFormElement>("#save-form")!;
-const settingsFormEl = document.querySelector<HTMLFormElement>("#settings-form")!;
-const categoryNameEl = document.querySelector<HTMLInputElement>("#new-category-name")!;
-const categoriesListEl = document.querySelector<HTMLElement>("#settings-categories")!;
-const narrowSidebarMedia = window.matchMedia("(max-width: 1120px)");
+const refs = {
+  profileSummary: byId<HTMLElement>("profile-summary"),
+  primaryNav: byId<HTMLElement>("primary-nav"),
+  sourceFilterSummary: byId<HTMLElement>("source-filter-summary"),
+  toolchainFilterSummary: byId<HTMLElement>("toolchain-filter-summary"),
+  sourceFilters: byId<HTMLElement>("source-filters"),
+  toolchainFilters: byId<HTMLElement>("toolchain-filters"),
+  viewTitle: byId<HTMLElement>("view-title"),
+  viewSummary: byId<HTMLElement>("view-summary"),
+  listHeading: byId<HTMLElement>("list-heading"),
+  listCount: byId<HTMLElement>("list-count"),
+  listContent: byId<HTMLElement>("list-content"),
+  detailContent: byId<HTMLElement>("detail-content"),
+  statusText: byId<HTMLElement>("status-text"),
+  searchInput: byId<HTMLInputElement>("search-input"),
+  refreshButton: byId<HTMLButtonElement>("refresh-button"),
+  variantDialog: byId<HTMLDialogElement>("variant-dialog"),
+  variantForm: byId<HTMLFormElement>("variant-form"),
+  closeVariantDialog: byId<HTMLButtonElement>("close-variant-dialog"),
+  variantTitle: byId<HTMLInputElement>("variant-title"),
+  variantToolchain: byId<HTMLInputElement>("variant-toolchain"),
+  variantCategory: byId<HTMLInputElement>("variant-category"),
+  variantTags: byId<HTMLInputElement>("variant-tags"),
+  variantDescription: byId<HTMLTextAreaElement>("variant-description"),
+  variantFavorite: byId<HTMLInputElement>("variant-favorite"),
+  variantSteps: byId<HTMLElement>("variant-steps"),
+};
 
-async function run() {
-  wireEvents();
-  renderSidebarState();
-  await refreshSnapshot();
-  await bindShellEvents();
+void boot();
+
+async function boot(): Promise<void> {
+  wireGlobalEvents();
+  await refreshSnapshot(false);
 }
 
-function wireEvents() {
-  searchEl.addEventListener("input", () => {
-    state.search = searchEl.value.trim();
-    renderList();
+function wireGlobalEvents(): void {
+  refs.searchInput.addEventListener("input", () => {
+    state.search = refs.searchInput.value.trim();
+    renderAll();
   });
 
-  toggleSidebarEl.addEventListener("click", () => {
-    state.sidebarOpen = !state.sidebarOpen;
-    renderSidebarState();
-  });
-  sidebarBackdropEl.addEventListener("click", () => {
-    if (!narrowSidebarMedia.matches) return;
-    state.sidebarOpen = false;
-    renderSidebarState();
-  });
-  narrowSidebarMedia.addEventListener("change", () => {
-    renderSidebarState();
-  });
-  window.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    if (!narrowSidebarMedia.matches || !state.sidebarOpen) return;
-    state.sidebarOpen = false;
-    renderSidebarState();
+  refs.refreshButton.addEventListener("click", () => {
+    void refreshSnapshot(true);
   });
 
-  document.querySelector("#open-save-panel")?.addEventListener("click", () => {
-    void openSavePanel();
-  });
-  document.querySelector("#open-settings")?.addEventListener("click", () => {
-    settingsPanelEl.showModal();
-  });
-  document.querySelector("#close-settings")?.addEventListener("click", () => {
-    settingsPanelEl.close();
-  });
-  document.querySelector("#open-category-panel")?.addEventListener("click", () => {
-    categoryPanelEl.showModal();
-  });
-  document.querySelector("#close-category-panel")?.addEventListener("click", () => {
-    categoryPanelEl.close();
-  });
-  document.querySelector("#cancel-save")?.addEventListener("click", () => {
-    savePanelEl.close();
+  refs.primaryNav.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-nav]");
+    if (!target) return;
+    const nextView = target.dataset.nav as ViewId | undefined;
+    if (!nextView) return;
+    state.view = nextView;
+    if (nextView === "profiles" && !state.profileEditorId) {
+      state.profileEditorId = state.snapshot?.profiles[0]?.id ?? null;
+    }
+    renderAll();
   });
 
-  saveFormEl.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await submitSaveForm();
+  refs.sourceFilters.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-pack-filter]");
+    if (!target) return;
+    state.packFilter = (target.dataset.packFilter as PackFilter | undefined) ?? "all";
+    ensureVisibleSelection();
+    renderAll();
   });
 
-  settingsFormEl.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await submitSettings();
+  refs.toolchainFilters.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-toolchain]");
+    if (!target) return;
+    state.toolchainFilter = target.dataset.toolchain ?? "all";
+    ensureVisibleSelection();
+    renderAll();
   });
 
-  document.querySelector("#create-category")?.addEventListener("click", async () => {
-    const name = categoryNameEl.value.trim();
-    if (!name) return;
-    try {
-      const category = await invoke<Category>("create_category", { name });
-      categoryNameEl.value = "";
-      state.activeTab = `category:${category.id}`;
-      await refreshSnapshot(false);
-      toast(`已创建分类：${name}`);
-    } catch (error) {
-      toast(errorMessage(error));
+  refs.listContent.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+    if (!button) return;
+    const action = button.dataset.action;
+    if (!action) return;
+
+    switch (action) {
+      case "select-bundle": {
+        const bundleId = button.dataset.bundleId ?? null;
+        if (!bundleId) return;
+        selectBundle(bundleId, null);
+        break;
+      }
+      case "select-step": {
+        const bundleId = button.dataset.bundleId ?? null;
+        const stepId = button.dataset.stepId ?? null;
+        if (!bundleId || !stepId) return;
+        selectBundle(bundleId, stepId);
+        break;
+      }
+      case "select-history": {
+        const historyId = button.dataset.historyId ?? null;
+        if (!historyId) return;
+        selectRecentHistory(historyId);
+        break;
+      }
+      case "select-profile-editor": {
+        state.profileEditorId = button.dataset.profileId ?? null;
+        state.view = "profiles";
+        renderAll();
+        break;
+      }
+      default:
+        break;
     }
   });
+
+  refs.detailContent.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+    if (!button) return;
+    const action = button.dataset.action;
+    if (!action) return;
+    void handleDetailAction(action, button.dataset);
+  });
+
+  refs.detailContent.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+      return;
+    }
+    const key = target.dataset.varKey;
+    if (!key) return;
+    state.formValues[key] = target instanceof HTMLInputElement && target.type === "checkbox"
+      ? String(target.checked)
+      : target.value;
+    schedulePreview();
+  });
+
+  refs.detailContent.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) {
+      return;
+    }
+    const key = target.dataset.varKey;
+    if (!key) return;
+    if (target instanceof HTMLInputElement && target.type === "checkbox") {
+      state.formValues[key] = String(target.checked);
+    } else {
+      state.formValues[key] = target.value;
+    }
+    schedulePreview();
+  });
+
+  refs.variantForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void submitVariantDialog();
+  });
+
+  refs.closeVariantDialog.addEventListener("click", () => {
+    refs.variantDialog.close();
+  });
 }
 
-function renderSidebarState() {
-  const isNarrow = narrowSidebarMedia.matches;
-  const sidebarVisible = state.sidebarOpen;
-  appShellEl.classList.toggle("is-narrow", isNarrow);
-  appShellEl.classList.toggle("is-sidebar-open", sidebarVisible);
-  appShellEl.classList.toggle("is-sidebar-collapsed", !sidebarVisible && !isNarrow);
-  appShellEl.classList.toggle("is-sidebar-drawer-open", sidebarVisible && isNarrow);
-
-  toggleSidebarEl.textContent = sidebarVisible ? "收起信息侧栏" : "打开信息侧栏";
-  toggleSidebarEl.setAttribute("aria-expanded", String(sidebarVisible));
-  toggleSidebarEl.setAttribute("aria-controls", "app-info-sidebar");
-
-  sidebarEl.id = "app-info-sidebar";
-  sidebarEl.hidden = !sidebarVisible;
-  sidebarEl.toggleAttribute("inert", !sidebarVisible);
-  sidebarEl.setAttribute("aria-hidden", String(!sidebarVisible));
-
-  const drawerVisible = isNarrow && sidebarVisible;
-  sidebarBackdropEl.hidden = !drawerVisible;
-  sidebarBackdropEl.setAttribute("aria-hidden", String(!drawerVisible));
-  document.body.style.overflow = drawerVisible ? "hidden" : "";
+async function refreshSnapshot(showStatusMessage: boolean): Promise<void> {
+  try {
+    if (showStatusMessage) {
+      setStatus("Refreshing workflow snapshot…");
+    }
+    const snapshot = await invoke<WorkflowWorkspaceSnapshot>("load_workflow_snapshot");
+    state.snapshot = snapshot;
+    hydrateSelection();
+    renderAll();
+    schedulePreview();
+    if (showStatusMessage) {
+      setStatus("Workflow snapshot refreshed.");
+    }
+  } catch (error) {
+    setStatus(errorMessage(error), true);
+  }
 }
 
-async function bindShellEvents() {
-  await listen<ClipboardDraft>(OPEN_SAVE_DRAFT_EVENT, async (event) => {
-    openSavePanelWithDraft(event.payload);
-  });
+function hydrateSelection(): void {
+  const snapshot = state.snapshot;
+  if (!snapshot) return;
 
-  await listen(OPEN_SETTINGS_EVENT, async () => {
-    settingsPanelEl.showModal();
-  });
-
-  await listen(LIBRARY_CHANGED_EVENT, async () => {
-    await refreshSnapshot(false);
-  });
-}
-
-async function refreshSnapshot(resetTab = true) {
-  const snapshot = await invoke<LibrarySnapshot>("load_library_snapshot", {
-    filters: {
-      query: null,
-      categoryId: null,
-      view: "all",
-    },
-  });
-
-  state.snapshot = snapshot;
-  if (
-    resetTab ||
-    (activeCategoryId() &&
-      !snapshot.categories.some((category) => category.id === activeCategoryId()))
-  ) {
-    state.activeTab = "recent";
+  if (!state.selectedProfileId || !snapshot.profiles.some((profile) => profile.id === state.selectedProfileId)) {
+    state.selectedProfileId = snapshot.profiles[0]?.id ?? null;
   }
 
-  renderTabs();
-  renderSettings();
-  renderCategories();
-  renderList();
+  if (!state.profileEditorId || !snapshot.profiles.some((profile) => profile.id === state.profileEditorId)) {
+    state.profileEditorId = snapshot.profiles[0]?.id ?? null;
+  }
+
+  ensureVisibleSelection();
 }
 
-function renderTabs() {
-  const snapshot = state.snapshot;
-  if (!snapshot) return;
-
-  const tabs = [
-    {
-      id: "recent" as TabId,
-      label: "最近使用",
-      count: snapshot.recentHistory.length,
-    },
-    ...snapshot.categories.map((category) => ({
-      id: `category:${category.id}` as TabId,
-      label: category.name,
-      count: categoryPrompts(category.id).length,
-    })),
-  ];
-
-  tabStripEl.innerHTML = tabs
-    .map(
-      (tab) => `
-        <button class="tab-chip ${tab.id === state.activeTab ? "is-active" : ""}" data-tab-id="${tab.id}">
-          <span>${escapeHtml(tab.label)}</span>
-          <strong>${String(tab.count).padStart(2, "0")}</strong>
-        </button>
-      `,
-    )
-    .join("");
-
-  tabStripEl.querySelectorAll<HTMLElement>("[data-tab-id]").forEach((element) => {
-    element.addEventListener("click", () => {
-      const tabId = element.dataset.tabId as TabId;
-      if (!tabId) return;
-      state.activeTab = tabId;
-      renderList();
-    });
-  });
-}
-
-function renderList() {
-  const snapshot = state.snapshot;
-  if (!snapshot) return;
-
-  if (state.activeTab === "recent") {
-    const items = filteredRecentHistory();
-    listLabelEl.textContent = "Recent History";
-    listTitleEl.textContent = "最近使用";
-    listSummaryEl.textContent = `${items.length} 条去重后的复制记录`;
-    listEl.innerHTML = items.length
-      ? items.map(renderHistoryCard).join("")
-      : renderEmptyState(
-          "最近历史为空",
-          "应用保持运行后，新复制的文本会自动进入这里。相同内容只保留一条。",
-        );
-
-    listEl.querySelectorAll<HTMLElement>("[data-history-id]").forEach((element) => {
-      element.addEventListener("click", (event) => {
-        if ((event.target as HTMLElement).closest("[data-row-action]")) return;
-        const historyId = element.dataset.historyId ?? "";
-        void copyHistoryItem(historyId);
-      });
-    });
-
-    listEl.querySelectorAll<HTMLElement>("[data-save-history-id]").forEach((element) => {
-      element.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const historyId = element.dataset.saveHistoryId ?? "";
-        const item = snapshot.recentHistory.find((entry) => entry.id === historyId);
-        if (item) {
-          openSavePanelWithDraft({
-            title: item.title,
-            body: item.body,
-            categoryId: activeCategoryId() ?? snapshot.settings.defaultCategoryId,
-            tags: [],
-            favorite: false,
-          });
-        }
-      });
-    });
-
+function ensureVisibleSelection(): void {
+  const bundleOptions = visibleBundles();
+  if (!bundleOptions.length) {
+    state.selectedBundleId = null;
+    state.selectedStepId = null;
+    state.formValues = {};
+    state.preview = null;
     return;
   }
 
-  const category = activeCategory();
-  const prompts = filteredCategoryPrompts();
-  listLabelEl.textContent = "Saved Category";
-  listTitleEl.textContent = category?.name ?? "分类";
-  listSummaryEl.textContent = `${prompts.length} 条分类内容，点击即可替换当前剪贴板`;
-  listEl.innerHTML = prompts.length
-    ? prompts.map(renderPromptCard).join("")
-    : renderEmptyState(
-        "该分类还没有内容",
-        "先在最近历史中选择一条内容并保存到这个分类，或直接保存当前剪贴板。",
-      );
+  if (!state.selectedBundleId || !bundleOptions.some((bundle) => bundle.id === state.selectedBundleId)) {
+    state.selectedBundleId = bundleOptions[0]?.id ?? null;
+  }
 
-  listEl.querySelectorAll<HTMLElement>("[data-prompt-id]").forEach((element) => {
-    element.addEventListener("click", (event) => {
-      if ((event.target as HTMLElement).closest("[data-row-action]")) return;
-      const promptId = element.dataset.promptId ?? "";
-      void copyPrompt(promptId);
-    });
-  });
+  const steps = selectedBundleSteps();
+  if (!steps.length) {
+    state.selectedStepId = null;
+    state.formValues = {};
+    state.preview = null;
+    return;
+  }
 
-  listEl.querySelectorAll<HTMLElement>("[data-edit-prompt-id]").forEach((element) => {
-    element.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const prompt = userSavedPrompts().find((entry) => entry.id === element.dataset.editPromptId);
-      if (prompt) {
-        openEditPanel(prompt);
-      }
-    });
-  });
-
-  listEl.querySelectorAll<HTMLElement>("[data-delete-prompt-id]").forEach((element) => {
-    element.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const promptId = element.dataset.deletePromptId ?? "";
-      void deletePrompt(promptId);
-    });
-  });
-
-  listEl.querySelectorAll<HTMLElement>("[data-save-copy-prompt-id]").forEach((element) => {
-    element.addEventListener("click", async (event) => {
-      event.stopPropagation();
-      const promptId = element.dataset.saveCopyPromptId ?? "";
-      try {
-        await invoke("save_builtin_as_user_prompt", { promptId });
-        toast("已另存为我的版本");
-        await refreshSnapshot(false);
-      } catch (error) {
-        toast(errorMessage(error));
-      }
-    });
-  });
-
-  listEl.querySelectorAll<HTMLElement>("[data-hide-prompt-id]").forEach((element) => {
-    element.addEventListener("click", async (event) => {
-      event.stopPropagation();
-      const promptId = element.dataset.hidePromptId ?? "";
-      try {
-        await invoke("hide_builtin_prompt", { promptId });
-        toast("已隐藏内置提示词");
-        await refreshSnapshot(false);
-      } catch (error) {
-        toast(errorMessage(error));
-      }
-    });
-  });
+  if (!state.selectedStepId || !steps.some((step) => step.id === state.selectedStepId)) {
+    state.selectedStepId = steps[0]?.id ?? null;
+    seedFormValuesForCurrentStep();
+  } else if (!hasAllCurrentVariableKeys()) {
+    seedFormValuesForCurrentStep(true);
+  }
 }
 
-function renderSettings() {
+function renderAll(): void {
+  renderSidebar();
+  renderTopbar();
+  renderList();
+  renderDetail();
+}
+
+function renderSidebar(): void {
   const snapshot = state.snapshot;
-  if (!snapshot) return;
+  const activeProfile = currentProfile();
+  refs.profileSummary.textContent = activeProfile
+    ? `Active profile: ${activeProfile.title}${activeProfile.repoPath ? ` · ${activeProfile.repoPath}` : ""}`
+    : "No profile selected yet.";
 
-  (document.querySelector<HTMLInputElement>("#picker-hotkey")!).value = snapshot.settings.pickerHotkey;
-  (document.querySelector<HTMLInputElement>("#save-hotkey")!).value = snapshot.settings.saveHotkey;
-  (document.querySelector<HTMLSelectElement>("#default-category")!).innerHTML = snapshot.categories
-    .map(
-      (category) =>
-        `<option value="${category.id}" ${category.id === snapshot.settings.defaultCategoryId ? "selected" : ""}>${escapeHtml(category.name)}</option>`,
-    )
-    .join("");
+  refs.primaryNav.innerHTML = NAV_ITEMS.map((item) => {
+    const isActive = item.id === state.view;
+    return `
+      <button class="nav-button${isActive ? " is-active" : ""}" type="button" data-nav="${item.id}" aria-pressed="${String(isActive)}">
+        <span>${escapeHtml(item.label)}</span>
+        <small>${escapeHtml(item.summary)}</small>
+      </button>
+    `;
+  }).join("");
+
+  refs.sourceFilterSummary.textContent = PACK_FILTERS.find((filter) => filter.id === state.packFilter)?.label ?? "All";
+  refs.sourceFilters.innerHTML = PACK_FILTERS.map((filter) => {
+    const isActive = filter.id === state.packFilter;
+    return `
+      <button class="filter-chip${isActive ? " is-active" : ""}" type="button" data-pack-filter="${filter.id}">
+        ${escapeHtml(filter.label)}
+      </button>
+    `;
+  }).join("");
+
+  const toolchains = ["all", ...new Set((snapshot?.bundles ?? []).map((bundle) => bundle.toolchain).filter(Boolean))];
+  refs.toolchainFilterSummary.textContent = state.toolchainFilter === "all" ? "All" : state.toolchainFilter;
+  refs.toolchainFilters.innerHTML = toolchains.map((toolchain) => {
+    const isActive = toolchain === state.toolchainFilter;
+    const label = toolchain === "all" ? "All" : toolchain;
+    return `
+      <button class="filter-chip${isActive ? " is-active" : ""}" type="button" data-toolchain="${escapeHtml(toolchain)}">
+        ${escapeHtml(label)}
+      </button>
+    `;
+  }).join("");
 }
 
-function renderCategories() {
-  const snapshot = state.snapshot;
-  if (!snapshot) return;
-
-  const counts = new Map<string, number>();
-  (state.snapshot?.prompts ?? []).forEach((prompt) => {
-    counts.set(prompt.categoryId, (counts.get(prompt.categoryId) ?? 0) + 1);
-  });
-
-  categoriesListEl.innerHTML = snapshot.categories
-    .map((category) => renderCategoryRow(category, counts.get(category.id) ?? 0))
-    .join("");
-
-  categoriesListEl.querySelectorAll<HTMLElement>("[data-delete-category-id]").forEach((element) => {
-    element.addEventListener("click", async () => {
-      const categoryId = element.dataset.deleteCategoryId ?? "";
-      const categoryName = element.dataset.categoryName ?? "该分类";
-      await deleteCategory(categoryId, categoryName);
-    });
-  });
+function renderTopbar(): void {
+  const viewMeta = NAV_ITEMS.find((item) => item.id === state.view) ?? NAV_ITEMS[1];
+  refs.viewTitle.textContent = viewMeta.label;
+  refs.viewSummary.textContent = viewMeta.summary;
+  refs.listHeading.textContent = viewMeta.id === "bundles" ? "Browse bundles" : viewMeta.label;
+  refs.listCount.textContent = `${listItemsCount()} items`;
 }
 
-async function copyHistoryItem(historyId: string) {
-  try {
-    await invoke("copy_history_item_to_clipboard", { historyId });
-    toast("已替换当前剪贴板");
-    await refreshSnapshot(false);
-  } catch (error) {
-    toast(errorMessage(error));
+function renderList(): void {
+  const items = listMarkup();
+  refs.listContent.innerHTML = items;
+}
+
+function renderDetail(): void {
+  switch (state.view) {
+    case "profiles":
+      refs.detailContent.innerHTML = renderProfilesDetail();
+      return;
+    case "settings":
+      refs.detailContent.innerHTML = renderSettingsDetail();
+      return;
+    default:
+      refs.detailContent.innerHTML = renderWorkflowDetail();
+      return;
   }
 }
 
-async function copyPrompt(promptId: string) {
-  try {
-    await invoke("copy_prompt_to_clipboard", { promptId });
-    toast("已替换当前剪贴板");
-    await refreshSnapshot(false);
-  } catch (error) {
-    toast(errorMessage(error));
+function listItemsCount(): number {
+  switch (state.view) {
+    case "recent":
+      return filteredRecentRenders().length;
+    case "bundles":
+    case "map":
+      return visibleBundles().length;
+    case "templates":
+      return filteredTemplates().length;
+    case "profiles":
+      return state.snapshot?.profiles.length ?? 0;
+    case "settings":
+      return 1;
   }
 }
 
-async function deletePrompt(promptId: string) {
-  if (!window.confirm("删除后不可恢复，继续吗？")) return;
-  try {
-    await invoke("delete_user_prompt", { promptId });
-    toast("已删除内容");
-    await refreshSnapshot(false);
-  } catch (error) {
-    toast(errorMessage(error));
+function listMarkup(): string {
+  switch (state.view) {
+    case "recent":
+      return renderRecentList();
+    case "bundles":
+    case "map":
+      return renderBundleList();
+    case "templates":
+      return renderTemplateList();
+    case "profiles":
+      return renderProfilesList();
+    case "settings":
+      return `<div class="empty-state"><strong>Settings live in the detail panel.</strong><p>Use the panel on the right to review hotkeys and local-first boundaries.</p></div>`;
   }
 }
 
-async function deleteCategory(categoryId: string, categoryName: string) {
-  if (!categoryId) return;
-  if (!window.confirm(`确认删除分类「${categoryName}」？`)) return;
-  try {
-    await invoke("delete_category", { categoryId });
-    toast(`已删除分类：${categoryName}`);
-    await refreshSnapshot(false);
-  } catch (error) {
-    toast(errorMessage(error));
+function renderRecentList(): string {
+  const history = filteredRecentRenders();
+  if (!history.length) {
+    return emptyState("No rendered history yet.", "Copy any workflow step to start building a recent replay list.");
   }
+  return history.map((item) => {
+    const selected = item.stepId === state.selectedStepId;
+    return `
+      <article class="list-card${selected ? " is-selected" : ""}" data-action="select-history" data-history-id="${item.id}" tabindex="0">
+        <div class="list-card__header">
+          <div>
+            <h4>${escapeHtml(item.stepTitle ?? "Untitled step")}</h4>
+            <p>${escapeHtml(item.bundleTitle ?? "Unknown bundle")}</p>
+          </div>
+          <span class="pill pill--muted">${escapeHtml(formatDate(item.copiedAt))}</span>
+        </div>
+        <p class="list-card__body">${escapeHtml(item.renderedBody.slice(0, 180))}${item.renderedBody.length > 180 ? "…" : ""}</p>
+        <div class="meta-row">${renderVariablesSummary(item.variables)}</div>
+      </article>
+    `;
+  }).join("");
 }
 
-async function openSavePanel() {
-  try {
-    const draft = await invoke<ClipboardDraft>("prepare_clipboard_draft");
-    openSavePanelWithDraft({
-      ...draft,
-      categoryId: activeCategoryId() ?? draft.categoryId,
-    });
-  } catch (error) {
-    toast(errorMessage(error));
+function renderBundleList(): string {
+  const bundles = visibleBundles();
+  if (!bundles.length) {
+    return emptyState("No bundles match the current filters.", "Try clearing the search or switching pack/toolchain filters.");
   }
+  return bundles.map((bundle) => {
+    const selected = bundle.id === state.selectedBundleId;
+    return `
+      <article class="list-card${selected ? " is-selected" : ""}" data-action="select-bundle" data-bundle-id="${bundle.id}" tabindex="0">
+        <div class="list-card__header">
+          <div>
+            <h4>${escapeHtml(bundle.title)}</h4>
+            <p>${escapeHtml(bundle.description)}</p>
+          </div>
+          <span class="pill ${bundle.bundleKind === "official" ? "pill--brand" : bundle.bundleKind === "personal_example" ? "pill--accent" : "pill--muted"}">
+            ${bundle.bundleKind === "official" ? "Official" : bundle.bundleKind === "personal_example" ? "Example" : "Variant"}
+          </span>
+        </div>
+        <div class="meta-row">
+          ${badge(bundle.toolchain, "muted")}
+          ${badge(bundle.source === "built_in" ? "Built-in" : "User", bundle.source === "built_in" ? "muted" : "accent")}
+          ${badge(`${bundle.stepCount} steps`, "muted")}
+          ${bundle.favorite ? badge("Favorite", "brand") : ""}
+        </div>
+        <div class="tag-row">${bundle.tags.map((tag) => badge(tag, "ghost")).join("")}</div>
+      </article>
+    `;
+  }).join("");
 }
 
-function openSavePanelWithDraft(draft: ClipboardDraft) {
-  state.saveMode = "create";
-  state.editingPromptId = "";
-  fillSaveForm(draft);
-  savePanelEl.showModal();
+function renderTemplateList(): string {
+  const templates = filteredTemplates();
+  if (!templates.length) {
+    return emptyState("No templates match the current filters.", "Try a different search or bundle filter.");
+  }
+  return templates.map(({ step, bundle }) => {
+    const selected = step.id === state.selectedStepId;
+    return `
+      <article class="list-card${selected ? " is-selected" : ""}" data-action="select-step" data-bundle-id="${bundle.id}" data-step-id="${step.id}" tabindex="0">
+        <div class="list-card__header">
+          <div>
+            <h4>${escapeHtml(step.title)}</h4>
+            <p>${escapeHtml(bundle.title)} · ${escapeHtml(step.description)}</p>
+          </div>
+          <span class="pill pill--muted">${escapeHtml(step.triggerType)}</span>
+        </div>
+        <p class="list-card__body">${escapeHtml(step.promptBody.slice(0, 160))}${step.promptBody.length > 160 ? "…" : ""}</p>
+        <div class="meta-row">
+          ${badge(bundle.toolchain, "muted")}
+          ${badge(bundle.bundleKind === "official" ? "Official" : bundle.bundleKind === "personal_example" ? "Example" : "Variant", bundle.bundleKind === "official" ? "brand" : bundle.bundleKind === "personal_example" ? "accent" : "muted")}
+          ${badge(`${variablesForStep(step.id).length} vars`, "muted")}
+        </div>
+      </article>
+    `;
+  }).join("");
 }
 
-function openEditPanel(prompt: Prompt) {
-  state.saveMode = "edit";
-  state.editingPromptId = prompt.id;
-  fillSaveForm({
-    title: prompt.title,
-    body: prompt.body,
-    categoryId: prompt.categoryId,
-    tags: prompt.tags,
-    favorite: prompt.favorite,
-  });
-  savePanelEl.showModal();
+function renderProfilesList(): string {
+  const profiles = state.snapshot?.profiles ?? [];
+  if (!profiles.length) {
+    return emptyState("No profiles found.", "Create a profile from the detail panel to store repo and branch defaults.");
+  }
+  return profiles.map((profile) => {
+    const isEditorSelected = profile.id === state.profileEditorId;
+    const isActive = profile.id === state.selectedProfileId;
+    return `
+      <article class="list-card${isEditorSelected ? " is-selected" : ""}" data-action="select-profile-editor" data-profile-id="${profile.id}" tabindex="0">
+        <div class="list-card__header">
+          <div>
+            <h4>${escapeHtml(profile.title)}</h4>
+            <p>${escapeHtml(profile.scope)}${profile.repoPath ? ` · ${escapeHtml(profile.repoPath)}` : ""}</p>
+          </div>
+          ${isActive ? badge("Active", "brand") : badge("Stored", "muted")}
+        </div>
+        <div class="meta-row">${renderVariablesSummary(profile.defaults)}</div>
+      </article>
+    `;
+  }).join("");
 }
 
-function fillSaveForm(draft: ClipboardDraft) {
-  const categories = state.snapshot?.categories ?? [];
-  (document.querySelector<HTMLElement>("#save-mode-label")!).textContent =
-    state.saveMode === "create" ? "保存内容到分类" : "编辑分类内容";
+function renderWorkflowDetail(): string {
+  const bundle = currentBundle();
+  if (!bundle) {
+    return emptyState("Select a bundle to continue.", "Use the list on the left to pick a workflow bundle or a recent render.");
+  }
 
-  const categoryEl = document.querySelector<HTMLSelectElement>("#save-category")!;
-  categoryEl.innerHTML = categories
-    .map(
-      (category) =>
-        `<option value="${category.id}" ${category.id === draft.categoryId ? "selected" : ""}>${escapeHtml(category.name)}</option>`,
-    )
-    .join("");
+  const step = currentStep();
+  const steps = stepsForBundle(bundle.id);
+  const selectedVariables = step ? variablesForStep(step.id) : [];
 
-  (document.querySelector<HTMLInputElement>("#save-title")!).value = draft.title;
-  (document.querySelector<HTMLTextAreaElement>("#save-body")!).value = draft.body;
-  (document.querySelector<HTMLInputElement>("#save-tags")!).value = draft.tags.join(", ");
-  (document.querySelector<HTMLInputElement>("#save-favorite")!).checked = draft.favorite;
+  return `
+    <div class="detail-stack">
+      <header class="detail-header-card">
+        <div>
+          <p class="eyebrow">Bundle</p>
+          <h3>${escapeHtml(bundle.title)}</h3>
+          <p class="muted-text">${escapeHtml(bundle.description)}</p>
+        </div>
+        <div class="detail-actions">
+          <button type="button" class="secondary" data-action="toggle-favorite" data-bundle-id="${bundle.id}" data-favorite="${String(!bundle.favorite)}">
+            ${bundle.favorite ? "Unfavorite" : "Favorite"}
+          </button>
+          ${bundle.source === "built_in"
+            ? `<button type="button" data-action="save-as-variant" data-bundle-id="${bundle.id}">Save as variant</button>`
+            : `<button type="button" data-action="open-variant-editor" data-bundle-id="${bundle.id}">Edit variant</button>`}
+        </div>
+      </header>
+
+      <section class="detail-meta-card">
+        <div class="meta-row">
+          ${badge(bundle.toolchain, "muted")}
+          ${badge(bundle.bundleKind === "official" ? "Official" : bundle.bundleKind === "personal_example" ? "Example" : "Variant", bundle.bundleKind === "official" ? "brand" : bundle.bundleKind === "personal_example" ? "accent" : "muted")}
+          ${badge(bundle.source === "built_in" ? "Built-in" : "User", bundle.source === "built_in" ? "muted" : "accent")}
+          ${badge(`${bundle.stepCount} steps`, "muted")}
+          ${badge(`${bundle.variableCount} vars`, "muted")}
+        </div>
+        <div class="tag-row">${bundle.tags.map((tag) => badge(tag, "ghost")).join("")}</div>
+      </section>
+
+      ${state.view === "map" ? renderWorkflowMap(bundle, steps) : ""}
+
+      <section class="detail-grid">
+        <aside class="step-rail">
+          <div class="step-rail__header">
+            <p class="eyebrow">Step rail</p>
+            <span class="muted-text">Main path + optional branches</span>
+          </div>
+          ${steps.map((candidate) => renderStepRailItem(candidate)).join("")}
+        </aside>
+
+        <div class="step-body">
+          ${step ? renderCurrentStep(step, selectedVariables) : emptyState("Select a step", "Choose a step from the rail to fill variables and preview the final prompt.")}
+        </div>
+      </section>
+    </div>
+  `;
 }
 
-async function submitSaveForm() {
-  const payload: ClipboardDraft = {
-    title: (document.querySelector<HTMLInputElement>("#save-title")!).value.trim(),
-    body: (document.querySelector<HTMLTextAreaElement>("#save-body")!).value,
-    categoryId: (document.querySelector<HTMLSelectElement>("#save-category")!).value,
-    tags: parseTags((document.querySelector<HTMLInputElement>("#save-tags")!).value),
-    favorite: (document.querySelector<HTMLInputElement>("#save-favorite")!).checked,
-  };
+function renderWorkflowMap(bundle: TemplateBundle, steps: TemplateStep[]): string {
+  return `
+    <section class="workflow-map-card">
+      <div class="workflow-map-card__header">
+        <div>
+          <p class="eyebrow">Workflow map</p>
+          <h4>${escapeHtml(bundle.title)} map</h4>
+        </div>
+        <p class="muted-text">Recommended path stays on the main lane. Optional branches offset to the right.</p>
+      </div>
+      <div class="workflow-map-grid">
+        ${steps.map((step) => {
+          const branchClass = step.branchKey && step.branchKey !== "main" ? "is-branch" : "is-main";
+          const selected = step.id === state.selectedStepId ? " is-selected" : "";
+          return `
+            <article class="workflow-node ${branchClass}${selected}">
+              <div class="workflow-node__top">
+                <span class="pill pill--muted">${escapeHtml(String(step.recommendedOrder + 1))}</span>
+                ${step.branchLabel ? badge(step.branchLabel, "accent") : badge("Main", "brand")}
+              </div>
+              <h5>${escapeHtml(step.title)}</h5>
+              <p>${escapeHtml(step.description)}</p>
+              <div class="meta-row">${badge(step.triggerType, "muted")}${badge(nextStepSummary(step), "ghost")}</div>
+            </article>
+          `;
+        }).join("")}
+      </div>
+    </section>
+  `;
+}
 
-  try {
-    if (state.saveMode === "edit" && state.editingPromptId) {
-      await invoke("update_user_prompt", {
-        input: {
-          id: state.editingPromptId,
-          ...payload,
-        } satisfies UpdatePromptInput,
-      });
-      toast("已更新分类内容");
-    } else {
-      const outcome = await invoke<SavePromptOutcome>("save_prompt_with_body", { payload });
-      toast(outcome.status === "deduped" ? "命中重复内容，已更新原记录" : "已保存到分类");
+function renderCurrentStep(step: TemplateStep, variables: TemplateVariable[]): string {
+  const previewMarkup = renderPreviewPanel();
+  return `
+    <section class="step-card">
+      <header class="step-card__header">
+        <div>
+          <p class="eyebrow">Current step</p>
+          <h4>${escapeHtml(step.title)}</h4>
+          <p class="muted-text">${escapeHtml(step.description)}</p>
+        </div>
+        <div class="meta-row">
+          ${badge(step.triggerType, "muted")}
+          ${badge(step.copyMode, "muted")}
+          ${step.branchLabel ? badge(step.branchLabel, "accent") : badge("Main path", "brand")}
+        </div>
+      </header>
+
+      <section class="step-card__section">
+        <div class="section-heading">
+          <h5>Template body</h5>
+          <span class="muted-text">Source text stays read-only until you save a variant.</span>
+        </div>
+        <pre class="code-surface">${escapeHtml(step.promptBody)}</pre>
+      </section>
+
+      <section class="detail-grid detail-grid--preview">
+        <div class="step-card__section">
+          <div class="section-heading">
+            <h5>Fill variables</h5>
+            <div class="meta-row">
+              <button class="secondary" type="button" data-action="reset-values">Reset to defaults</button>
+              <button type="button" data-action="copy-step" ${state.preview?.canCopy ? "" : "disabled"}>Copy rendered prompt</button>
+            </div>
+          </div>
+          ${variables.length ? renderVariableFields(variables) : `<div class="empty-inline"><strong>No placeholders for this step.</strong><p>You can copy it directly.</p></div>`}
+          <div class="step-card__submeta">
+            <span>${escapeHtml(nextStepSummary(step))}</span>
+            <span>Using profile: ${escapeHtml(currentProfile()?.title ?? "none")}</span>
+          </div>
+        </div>
+
+        ${previewMarkup}
+      </section>
+    </section>
+  `;
+}
+
+function renderVariableFields(variables: TemplateVariable[]): string {
+  return `
+    <div class="field-grid">
+      ${variables.map((variable) => renderVariableField(variable)).join("")}
+    </div>
+  `;
+}
+
+function renderVariableField(variable: TemplateVariable): string {
+  const value = currentFieldValue(variable);
+  const help = variable.helpText || variable.example;
+  const requiredMarker = variable.required ? `<span class="required-pill">Required</span>` : "";
+
+  switch (variable.kind) {
+    case "textarea":
+      return `
+        <label class="field-card field-card--full">
+          <span class="field-label">${escapeHtml(variable.label)} ${requiredMarker}</span>
+          <textarea rows="4" data-var-key="${variable.variableKey}" placeholder="${escapeHtml(variable.example || variable.defaultValue || "")}">${escapeHtml(value)}</textarea>
+          ${help ? `<small>${escapeHtml(help)}</small>` : ""}
+        </label>
+      `;
+    case "enum":
+      return `
+        <label class="field-card">
+          <span class="field-label">${escapeHtml(variable.label)} ${requiredMarker}</span>
+          <select data-var-key="${variable.variableKey}">
+            ${!variable.required ? `<option value="">Select…</option>` : ""}
+            ${variable.options.map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === value ? "selected" : ""}>${escapeHtml(option.label)}</option>`).join("")}
+          </select>
+          ${help ? `<small>${escapeHtml(help)}</small>` : ""}
+        </label>
+      `;
+    case "boolean": {
+      const checked = value === "true";
+      return `
+        <label class="field-card checkbox-row field-card--full">
+          <input type="checkbox" data-var-key="${variable.variableKey}" ${checked ? "checked" : ""} />
+          <span>
+            <strong>${escapeHtml(variable.label)}</strong>
+            <small>${escapeHtml(help || "Toggle to include or exclude this behavior in the rendered prompt.")}</small>
+          </span>
+        </label>
+      `;
     }
-
-    savePanelEl.close();
-    if (payload.categoryId) {
-      state.activeTab = `category:${payload.categoryId}`;
-    }
-    await refreshSnapshot(false);
-  } catch (error) {
-    toast(errorMessage(error));
+    default:
+      return `
+        <label class="field-card">
+          <span class="field-label">${escapeHtml(variable.label)} ${requiredMarker}</span>
+          <input data-var-key="${variable.variableKey}" value="${escapeHtml(value)}" placeholder="${escapeHtml(variable.example || variable.defaultValue || "")}" />
+          ${help ? `<small>${escapeHtml(help)}</small>` : ""}
+        </label>
+      `;
   }
 }
 
-async function submitSettings() {
+function renderPreviewPanel(): string {
+  const preview = state.preview;
+  const warnings = preview?.warnings ?? [];
+  const missing = preview?.missingRequired ?? [];
+  const tone = preview?.canCopy ? "is-ready" : "is-blocked";
+  const header = preview?.canCopy ? "Ready to copy" : missing.length ? "Fill required variables before copy" : "Preview updates as you type";
+
+  return `
+    <section class="step-card__section preview-card ${tone}">
+      <div class="section-heading">
+        <div>
+          <h5>Rendered preview</h5>
+          <p class="muted-text">Preview is always generated by the Rust render layer so copy output matches exactly.</p>
+        </div>
+        <span class="pill ${preview?.canCopy ? "pill--brand" : "pill--accent"}">${escapeHtml(header)}</span>
+      </div>
+      ${missing.length ? `<div class="alert alert--danger"><strong>Missing:</strong> ${escapeHtml(missing.join(", "))}</div>` : ""}
+      ${warnings.length ? `<div class="alert alert--warning"><strong>Warnings:</strong><ul>${warnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join("")}</ul></div>` : ""}
+      <pre class="code-surface code-surface--preview">${escapeHtml(preview?.renderedBody ?? "Select a step to generate a preview.")}</pre>
+    </section>
+  `;
+}
+
+function renderProfilesDetail(): string {
+  const profile = state.profileEditorId ? profileById(state.profileEditorId) : null;
+  const defaults = profile?.defaults ?? {};
+  return `
+    <div class="detail-stack">
+      <header class="detail-header-card">
+        <div>
+          <p class="eyebrow">Profiles</p>
+          <h3>${escapeHtml(profile?.title ?? "Create a new profile")}</h3>
+          <p class="muted-text">Profiles prefill repo paths, branch names, PRD paths, and other high-frequency variables.</p>
+        </div>
+        <div class="detail-actions">
+          <button type="button" class="secondary" data-action="new-profile">New profile</button>
+          ${profile ? `<button type="button" data-action="set-active-profile" data-profile-id="${profile.id}">${profile.id === state.selectedProfileId ? "Active profile" : "Use for rendering"}</button>` : ""}
+        </div>
+      </header>
+
+      <section class="step-card">
+        <div class="field-grid">
+          <label class="field-card">
+            <span class="field-label">Profile title</span>
+            <input id="profile-editor-title" value="${escapeHtml(profile?.title ?? "")}" />
+          </label>
+          <label class="field-card">
+            <span class="field-label">Scope</span>
+            <select id="profile-editor-scope">
+              <option value="global" ${(profile?.scope ?? "global") === "global" ? "selected" : ""}>global</option>
+              <option value="project" ${(profile?.scope ?? "global") === "project" ? "selected" : ""}>project</option>
+            </select>
+          </label>
+          <label class="field-card field-card--full">
+            <span class="field-label">Repo path</span>
+            <input id="profile-editor-repo" value="${escapeHtml(profile?.repoPath ?? "")}" placeholder="/Users/me/project" />
+          </label>
+        </div>
+
+        <section class="step-card__section">
+          <div class="section-heading">
+            <h5>Default values</h5>
+            <p class="muted-text">Only the keys you care about need values. Everything else can stay empty.</p>
+          </div>
+          <div class="field-grid">
+            ${PROFILE_DEFAULT_KEYS.map((key) => `
+              <label class="field-card">
+                <span class="field-label">${escapeHtml(key)}</span>
+                <input data-profile-default-key="${key}" value="${escapeHtml(defaults[key] ?? "")}" />
+              </label>
+            `).join("")}
+          </div>
+        </section>
+
+        <div class="detail-actions">
+          <button type="button" data-action="save-profile">${profile ? "Save profile" : "Create profile"}</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderSettingsDetail(): string {
+  const settings = state.snapshot?.settings;
+  if (!settings) {
+    return emptyState("Settings unavailable.", "Refresh the workspace to load local settings.");
+  }
+  return `
+    <div class="detail-stack">
+      <header class="detail-header-card">
+        <div>
+          <p class="eyebrow">Settings</p>
+          <h3>Local-first boundaries</h3>
+          <p class="muted-text">This app renders prompts and stores workflow bundles locally. It never executes shell commands or calls an LLM directly.</p>
+        </div>
+      </header>
+
+      <section class="step-card">
+        <div class="field-grid">
+          <label class="field-card">
+            <span class="field-label">Picker hotkey</span>
+            <input id="settings-picker-hotkey" value="${escapeHtml(settings.pickerHotkey)}" />
+          </label>
+          <label class="field-card">
+            <span class="field-label">Save hotkey</span>
+            <input id="settings-save-hotkey" value="${escapeHtml(settings.saveHotkey)}" />
+          </label>
+          <label class="field-card">
+            <span class="field-label">Built-in prompt seed version</span>
+            <input value="${escapeHtml(settings.builtInSeedVersion)}" disabled />
+          </label>
+          <label class="field-card">
+            <span class="field-label">Workflow seed version</span>
+            <input value="${escapeHtml(settings.workflowSeedVersion)}" disabled />
+          </label>
+        </div>
+        <section class="step-card__section">
+          <div class="info-card">
+            <strong>In scope</strong>
+            <p>Workflow bundles, placeholder schema, fill-before-copy, rendered preview, user variants, official generic packs, and personal example packs.</p>
+          </div>
+          <div class="info-card info-card--muted">
+            <strong>Out of scope</strong>
+            <p>No shell execution, no built-in LLM, no cloud sync, no online collaboration, and no auto-context scraping.</p>
+          </div>
+        </section>
+        <div class="detail-actions">
+          <button type="button" data-action="save-settings">Save settings</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderStepRailItem(step: TemplateStep): string {
+  const selected = step.id === state.selectedStepId;
+  const badgeTone = step.branchKey && step.branchKey !== "main" ? "accent" : "brand";
+  return `
+    <button class="step-rail__item${selected ? " is-selected" : ""}" type="button" data-action="pick-step" data-step-id="${step.id}">
+      <div class="step-rail__item-top">
+        <span class="pill pill--muted">${escapeHtml(String(step.recommendedOrder + 1))}</span>
+        ${badge(step.branchLabel ?? "Main", badgeTone)}
+      </div>
+      <strong>${escapeHtml(step.title)}</strong>
+      <small>${escapeHtml(step.description)}</small>
+      <span class="muted-text">${escapeHtml(nextStepSummary(step))}</span>
+    </button>
+  `;
+}
+
+async function handleDetailAction(action: string, data: DOMStringMap): Promise<void> {
+  switch (action) {
+    case "pick-step": {
+      const stepId = data.stepId ?? null;
+      if (!stepId) return;
+      state.selectedStepId = stepId;
+      seedFormValuesForCurrentStep();
+      state.preview = null;
+      renderDetail();
+      schedulePreview();
+      break;
+    }
+    case "toggle-favorite": {
+      const bundleId = data.bundleId ?? null;
+      const favorite = data.favorite === "true";
+      if (!bundleId) return;
+      try {
+        await invoke<TemplateBundle>("toggle_bundle_favorite", { bundleId, favorite });
+        await refreshSnapshot(false);
+        setStatus(favorite ? "Bundle marked as favorite." : "Bundle removed from favorites.");
+      } catch (error) {
+        setStatus(errorMessage(error), true);
+      }
+      break;
+    }
+    case "save-as-variant": {
+      const bundleId = data.bundleId ?? null;
+      if (!bundleId) return;
+      try {
+        const bundle = await invoke<TemplateBundle>("save_bundle_variant", { input: { bundleId } });
+        await refreshSnapshot(false);
+        state.selectedBundleId = bundle.id;
+        ensureVisibleSelection();
+        renderAll();
+        setStatus(`Saved ${bundle.title} as a user variant.`);
+      } catch (error) {
+        setStatus(errorMessage(error), true);
+      }
+      break;
+    }
+    case "open-variant-editor": {
+      const bundleId = data.bundleId ?? null;
+      if (!bundleId) return;
+      openVariantDialog(bundleId);
+      break;
+    }
+    case "copy-step": {
+      const step = currentStep();
+      if (!step) return;
+      try {
+        const outcome = await invoke<CopyRenderedStepOutcome>("copy_rendered_step_prompt", {
+          stepId: step.id,
+          variablesJson: variablePayloadForCurrentStep(),
+          profileId: state.selectedProfileId,
+        });
+        state.preview = outcome.preview;
+        await refreshSnapshot(false);
+        setStatus(`Copied ${step.title} to the clipboard.`);
+      } catch (error) {
+        setStatus(errorMessage(error), true);
+      }
+      break;
+    }
+    case "reset-values": {
+      seedFormValuesForCurrentStep();
+      renderDetail();
+      schedulePreview();
+      break;
+    }
+    case "new-profile": {
+      state.profileEditorId = null;
+      renderDetail();
+      break;
+    }
+    case "set-active-profile": {
+      const profileId = data.profileId ?? null;
+      if (!profileId) return;
+      state.selectedProfileId = profileId;
+      seedFormValuesForCurrentStep();
+      renderAll();
+      schedulePreview();
+      setStatus(`Using profile ${profileById(profileId)?.title ?? profileId} for preview and copy.`);
+      break;
+    }
+    case "save-profile": {
+      await saveProfileFromDetail();
+      break;
+    }
+    case "save-settings": {
+      await saveSettingsFromDetail();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function openVariantDialog(bundleId: string): void {
+  const bundle = bundleById(bundleId);
+  if (!bundle || bundle.source !== "user") return;
+  state.variantEditingBundleId = bundleId;
+  refs.variantTitle.value = bundle.title;
+  refs.variantToolchain.value = bundle.toolchain;
+  refs.variantCategory.value = bundle.categoryId;
+  refs.variantTags.value = bundle.tags.join(", ");
+  refs.variantDescription.value = bundle.description;
+  refs.variantFavorite.checked = bundle.favorite;
+  refs.variantSteps.innerHTML = stepsForBundle(bundle.id)
+    .map((step) => `
+      <section class="variant-step-card" data-step-id="${step.id}">
+        <div class="variant-step-card__top">
+          <h5>${escapeHtml(step.title)}</h5>
+          <span class="pill pill--muted">${escapeHtml(step.triggerType)}</span>
+        </div>
+        <label>
+          Step title
+          <input data-step-field="title" value="${escapeHtml(step.title)}" />
+        </label>
+        <label>
+          Description
+          <textarea rows="2" data-step-field="description">${escapeHtml(step.description)}</textarea>
+        </label>
+        <div class="dialog-grid dialog-grid--two">
+          <label>
+            Trigger type
+            <input data-step-field="triggerType" value="${escapeHtml(step.triggerType)}" />
+          </label>
+          <label>
+            Copy mode
+            <input data-step-field="copyMode" value="${escapeHtml(step.copyMode)}" />
+          </label>
+        </div>
+        <label>
+          Prompt body
+          <textarea rows="6" data-step-field="promptBody">${escapeHtml(step.promptBody)}</textarea>
+        </label>
+      </section>
+    `)
+    .join("");
+  refs.variantDialog.showModal();
+}
+
+async function submitVariantDialog(): Promise<void> {
+  const bundleId = state.variantEditingBundleId;
+  if (!bundleId) return;
+  const steps: VariantStepForm[] = Array.from(refs.variantSteps.querySelectorAll<HTMLElement>("[data-step-id]")).map((card) => ({
+    id: card.dataset.stepId ?? "",
+    title: valueOf(card, '[data-step-field="title"]'),
+    description: valueOf(card, '[data-step-field="description"]'),
+    triggerType: valueOf(card, '[data-step-field="triggerType"]'),
+    copyMode: valueOf(card, '[data-step-field="copyMode"]'),
+    promptBody: valueOf(card, '[data-step-field="promptBody"]'),
+  }));
+
   try {
-    await invoke("update_settings", {
-      update: {
-        pickerHotkey: (document.querySelector<HTMLInputElement>("#picker-hotkey")!).value.trim(),
-        saveHotkey: (document.querySelector<HTMLInputElement>("#save-hotkey")!).value.trim(),
-        defaultCategoryId: (document.querySelector<HTMLSelectElement>("#default-category")!).value,
+    const updated = await invoke<TemplateBundle>("update_user_bundle", {
+      input: {
+        bundleId,
+        title: refs.variantTitle.value,
+        description: refs.variantDescription.value,
+        toolchain: refs.variantToolchain.value,
+        categoryId: refs.variantCategory.value,
+        tags: splitTags(refs.variantTags.value),
+        favorite: refs.variantFavorite.checked,
+        steps,
       },
     });
-    settingsPanelEl.close();
-    toast("设置已更新");
+    refs.variantDialog.close();
     await refreshSnapshot(false);
+    state.selectedBundleId = updated.id;
+    ensureVisibleSelection();
+    renderAll();
+    schedulePreview();
+    setStatus(`Saved variant ${updated.title}.`);
   } catch (error) {
-    toast(errorMessage(error));
+    setStatus(errorMessage(error), true);
   }
 }
 
-function userSavedPrompts() {
-  return (state.snapshot?.prompts ?? []).filter((prompt) => prompt.source === "user_saved");
+async function saveProfileFromDetail(): Promise<void> {
+  const title = valueFromDetail<HTMLInputElement>("profile-editor-title");
+  const scope = valueFromDetail<HTMLSelectElement>("profile-editor-scope");
+  const repoPath = valueFromDetail<HTMLInputElement>("profile-editor-repo");
+  const defaults = collectProfileDefaults();
+  try {
+    if (state.profileEditorId) {
+      const updated = await invoke<TemplateProfile>("update_profile", {
+        input: { id: state.profileEditorId, title, scope, repoPath, defaults },
+      });
+      state.selectedProfileId = updated.id;
+      state.profileEditorId = updated.id;
+      setStatus(`Saved profile ${updated.title}.`);
+    } else {
+      const created = await invoke<TemplateProfile>("create_profile", {
+        input: { title, scope, repoPath, defaults },
+      });
+      state.selectedProfileId = created.id;
+      state.profileEditorId = created.id;
+      setStatus(`Created profile ${created.title}.`);
+    }
+    await refreshSnapshot(false);
+    seedFormValuesForCurrentStep();
+    renderAll();
+    schedulePreview();
+  } catch (error) {
+    setStatus(errorMessage(error), true);
+  }
 }
 
-function filteredRecentHistory() {
-  const query = state.search.toLowerCase();
-  return (state.snapshot?.recentHistory ?? []).filter((item) => {
-    if (!query) return true;
-    return item.title.toLowerCase().includes(query) || item.body.toLowerCase().includes(query);
+async function saveSettingsFromDetail(): Promise<void> {
+  const snapshot = state.snapshot;
+  if (!snapshot) return;
+  const pickerHotkey = valueFromDetail<HTMLInputElement>("settings-picker-hotkey");
+  const saveHotkey = valueFromDetail<HTMLInputElement>("settings-save-hotkey");
+  try {
+    await invoke<AppSettings>("update_settings", {
+      update: {
+        pickerHotkey,
+        saveHotkey,
+        defaultCategoryId: snapshot.settings.defaultCategoryId,
+      },
+    });
+    await refreshSnapshot(false);
+    setStatus("Local settings saved.");
+  } catch (error) {
+    setStatus(errorMessage(error), true);
+  }
+}
+
+function schedulePreview(): void {
+  if (!currentStep()) {
+    state.preview = null;
+    renderDetail();
+    return;
+  }
+  if (state.previewTimer !== null) {
+    window.clearTimeout(state.previewTimer);
+  }
+  state.previewTimer = window.setTimeout(() => {
+    state.previewTimer = null;
+    void refreshPreview();
+  }, 120);
+}
+
+async function refreshPreview(): Promise<void> {
+  const step = currentStep();
+  if (!step) {
+    state.preview = null;
+    renderDetail();
+    return;
+  }
+  const token = ++state.previewToken;
+  try {
+    const preview = await invoke<RenderPreview>("render_step_prompt", {
+      stepId: step.id,
+      variablesJson: variablePayloadForCurrentStep(),
+      profileId: state.selectedProfileId,
+    });
+    if (token !== state.previewToken || step.id !== currentStep()?.id) {
+      return;
+    }
+    state.preview = preview;
+    const previewSection = refs.detailContent.querySelector<HTMLElement>(".preview-card");
+    const previewMarkup = renderPreviewPanel();
+    if (previewSection) {
+      previewSection.outerHTML = previewMarkup;
+    } else {
+      renderDetail();
+    }
+    const copyButton = refs.detailContent.querySelector<HTMLButtonElement>('[data-action="copy-step"]');
+    if (copyButton) {
+      copyButton.disabled = !preview.canCopy;
+    }
+  } catch (error) {
+    if (token !== state.previewToken) {
+      return;
+    }
+    setStatus(errorMessage(error), true);
+  }
+}
+
+function selectBundle(bundleId: string, stepId: string | null): void {
+  state.view = state.view === "recent" ? "bundles" : state.view;
+  state.selectedBundleId = bundleId;
+  const steps = stepsForBundle(bundleId);
+  state.selectedStepId = stepId && steps.some((item) => item.id === stepId)
+    ? stepId
+    : steps[0]?.id ?? null;
+  seedFormValuesForCurrentStep();
+  state.preview = null;
+  renderAll();
+  schedulePreview();
+}
+
+function selectRecentHistory(historyId: string): void {
+  const item = state.snapshot?.recentRenders.find((history) => history.id === historyId);
+  if (!item?.bundleId || !item.stepId) return;
+  state.view = "recent";
+  state.selectedBundleId = item.bundleId;
+  state.selectedStepId = item.stepId;
+  state.formValues = { ...item.variables };
+  if (item.profileId) {
+    state.selectedProfileId = item.profileId;
+  }
+  state.preview = null;
+  renderAll();
+  schedulePreview();
+}
+
+function seedFormValuesForCurrentStep(preserveExisting = false): void {
+  const step = currentStep();
+  if (!step) {
+    state.formValues = {};
+    return;
+  }
+  const variables = variablesForStep(step.id);
+  const profileDefaults = currentProfile()?.defaults ?? {};
+  const nextValues: Record<string, string> = {};
+  for (const variable of variables) {
+    const fallback = profileDefaults[variable.variableKey] ?? variable.defaultValue ?? "";
+    nextValues[variable.variableKey] = preserveExisting
+      ? state.formValues[variable.variableKey] ?? fallback
+      : fallback;
+  }
+  state.formValues = nextValues;
+}
+
+function hasAllCurrentVariableKeys(): boolean {
+  const step = currentStep();
+  if (!step) return true;
+  return variablesForStep(step.id).every((variable) => variable.variableKey in state.formValues);
+}
+
+function variablePayloadForCurrentStep(): Record<string, string> {
+  const step = currentStep();
+  if (!step) return {};
+  return variablesForStep(step.id).reduce<Record<string, string>>((accumulator, variable) => {
+    accumulator[variable.variableKey] = currentFieldValue(variable);
+    return accumulator;
+  }, {});
+}
+
+function currentFieldValue(variable: TemplateVariable): string {
+  if (variable.variableKey in state.formValues) {
+    return state.formValues[variable.variableKey] ?? "";
+  }
+  return currentProfile()?.defaults[variable.variableKey] ?? variable.defaultValue ?? "";
+}
+
+function visibleBundles(): TemplateBundle[] {
+  const bundles = state.snapshot?.bundles ?? [];
+  return bundles.filter((bundle) => {
+    if (bundle.isHidden) return false;
+    if (state.packFilter === "official" && bundle.bundleKind !== "official") return false;
+    if (state.packFilter === "personal_example" && bundle.bundleKind !== "personal_example") return false;
+    if (state.packFilter === "user" && bundle.source !== "user") return false;
+    if (state.packFilter === "favorites" && !bundle.favorite) return false;
+    if (state.toolchainFilter !== "all" && bundle.toolchain !== state.toolchainFilter) return false;
+    if (!state.search) return true;
+    const haystack = [bundle.title, bundle.description, bundle.toolchain, bundle.categoryId, ...bundle.tags]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(state.search.toLowerCase());
   });
 }
 
-function filteredCategoryPrompts() {
-  const categoryId = activeCategoryId();
-  const query = state.search.toLowerCase();
-  return categoryPrompts(categoryId)
-    .filter((prompt) => {
-      if (!query) return true;
-      return (
-        prompt.title.toLowerCase().includes(query) ||
-        prompt.body.toLowerCase().includes(query) ||
-        prompt.tags.some((tag) => tag.toLowerCase().includes(query))
-      );
+function filteredTemplates(): Array<{ step: TemplateStep; bundle: TemplateBundle }> {
+  const bundlesById = new Map((state.snapshot?.bundles ?? []).map((bundle) => [bundle.id, bundle]));
+  return (state.snapshot?.steps ?? [])
+    .map((step) => {
+      const bundle = bundlesById.get(step.bundleId);
+      return bundle ? { step, bundle } : null;
     })
-    .sort(compareCategoryPrompts);
+    .filter((entry): entry is { step: TemplateStep; bundle: TemplateBundle } => Boolean(entry))
+    .filter(({ bundle, step }) => {
+      if (!visibleBundles().some((candidate) => candidate.id === bundle.id)) return false;
+      if (!state.search) return true;
+      const haystack = [step.title, step.description, step.promptBody, bundle.title, ...bundle.tags]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(state.search.toLowerCase());
+    });
 }
 
-function categoryPrompts(categoryId: string | null) {
-  if (!categoryId) return [];
-  return (state.snapshot?.prompts ?? []).filter((prompt) => prompt.categoryId === categoryId);
+function filteredRecentRenders(): RenderHistoryItem[] {
+  return (state.snapshot?.recentRenders ?? []).filter((item) => {
+    const bundle = item.bundleId ? bundleById(item.bundleId) : null;
+    if (bundle && !visibleBundles().some((candidate) => candidate.id === bundle.id)) {
+      return false;
+    }
+    if (!state.search) return true;
+    const haystack = [item.bundleTitle, item.stepTitle, item.renderedBody, ...Object.values(item.variables)]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(state.search.toLowerCase());
+  });
 }
 
-function compareCategoryPrompts(left: Prompt, right: Prompt) {
-  return Number(right.favorite) - Number(left.favorite) ||
-    right.updatedAt.localeCompare(left.updatedAt) ||
-    left.title.localeCompare(right.title, "zh-Hans-CN");
+function currentBundle(): TemplateBundle | null {
+  return state.selectedBundleId ? bundleById(state.selectedBundleId) : visibleBundles()[0] ?? null;
 }
 
-function activeCategoryId() {
-  return state.activeTab.startsWith("category:") ? state.activeTab.slice("category:".length) : null;
+function currentStep(): TemplateStep | null {
+  if (!state.selectedStepId) return selectedBundleSteps()[0] ?? null;
+  return stepById(state.selectedStepId);
 }
 
-function activeCategory() {
-  const categoryId = activeCategoryId();
-  return state.snapshot?.categories.find((category) => category.id === categoryId);
+function currentProfile(): TemplateProfile | null {
+  return state.selectedProfileId ? profileById(state.selectedProfileId) : null;
 }
 
-function renderHistoryCard(item: ClipboardHistoryItem) {
-  return `
-    <article class="item-card item-card--history" data-history-id="${item.id}">
-      <div class="item-main">
-        <div class="item-topline">
-          <strong>${escapeHtml(item.title)}</strong>
-          <span>${formatDate(item.lastSeenAt)}</span>
-        </div>
-        <p class="item-preview">${escapeHtml(previewText(item.body))}</p>
-        <div class="item-meta">
-          <span>去重后保留</span>
-          <span>${item.seenCount} 次命中</span>
-        </div>
-      </div>
-      <div class="item-actions">
-        <button data-row-action data-save-history-id="${item.id}" class="secondary">存入分类</button>
-      </div>
-    </article>
-  `;
+function selectedBundleSteps(): TemplateStep[] {
+  const bundle = currentBundle();
+  return bundle ? stepsForBundle(bundle.id) : [];
 }
 
-function renderPromptCard(prompt: Prompt) {
-  const actions =
-    prompt.source === "built_in"
-      ? `
-        <button data-row-action data-save-copy-prompt-id="${prompt.id}" class="secondary">另存</button>
-        <button data-row-action data-hide-prompt-id="${prompt.id}" class="secondary">隐藏</button>
-      `
-      : `
-        <button data-row-action data-edit-prompt-id="${prompt.id}" class="secondary">编辑</button>
-        <button data-row-action data-delete-prompt-id="${prompt.id}" class="secondary">删除</button>
-      `;
-  return `
-    <article class="item-card" data-prompt-id="${prompt.id}">
-      <div class="item-main">
-        <div class="item-topline">
-          <strong>${escapeHtml(prompt.title)}</strong>
-          <span>${prompt.lastCopiedAt ? `最近替换 ${formatDate(prompt.lastCopiedAt)}` : `更新于 ${formatDate(prompt.updatedAt)}`}</span>
-        </div>
-        <p class="item-preview">${escapeHtml(previewText(prompt.body))}</p>
-        <div class="item-meta">
-          <span>${prompt.tags.length ? prompt.tags.map(escapeHtml).join(" / ") : "未设置标签"}</span>
-          <span>${prompt.usageCount} 次回贴</span>
-        </div>
-      </div>
-      <div class="item-actions">
-        ${actions}
-      </div>
-    </article>
-  `;
+function bundleById(bundleId: string): TemplateBundle | null {
+  return state.snapshot?.bundles.find((bundle) => bundle.id === bundleId) ?? null;
 }
 
-function renderCategoryRow(category: Category, promptCount: number) {
-  const deletionHint =
-    category.source === "system" || !category.isDeletable
-      ? "系统分类不可删除"
-      : promptCount > 0
-        ? `含 ${promptCount} 条内容，删除前需先迁移或清空`
-        : "空分类，可直接删除";
-  const actions =
-    category.source === "system" || !category.isDeletable
-      ? `<span class="category-state">不可删除</span>`
-      : `<button type="button" class="secondary" data-delete-category-id="${category.id}" data-category-name="${escapeHtml(category.name)}">删除</button>`;
-  return `
-    <div class="category-row">
-      <div class="category-copy">
-        <strong>${escapeHtml(category.name)}</strong>
-        <span>${category.source === "system" ? "系统分类" : "自定义分类"}</span>
-        <p class="category-note">${escapeHtml(deletionHint)}</p>
-      </div>
-      <div class="category-actions">
-        <span>${String(promptCount).padStart(2, "0")} 条</span>
-        ${actions}
-      </div>
-    </div>
-  `;
+function stepById(stepId: string): TemplateStep | null {
+  return state.snapshot?.steps.find((step) => step.id === stepId) ?? null;
 }
 
-function renderEmptyState(title: string, description: string) {
-  return `
-    <div class="empty-state">
-      <p class="eyebrow">Empty</p>
-      <h3>${escapeHtml(title)}</h3>
-      <p>${escapeHtml(description)}</p>
-    </div>
-  `;
+function profileById(profileId: string): TemplateProfile | null {
+  return state.snapshot?.profiles.find((profile) => profile.id === profileId) ?? null;
 }
 
-function parseTags(raw: string) {
+function stepsForBundle(bundleId: string): TemplateStep[] {
+  return (state.snapshot?.steps ?? []).filter((step) => step.bundleId === bundleId);
+}
+
+function variablesForStep(stepId: string): TemplateVariable[] {
+  return (state.snapshot?.variables ?? []).filter((variable) => variable.stepId === stepId);
+}
+
+function nextStepSummary(step: TemplateStep): string {
+  if (!step.nextSteps.length) {
+    return "Next: complete";
+  }
+  const titles = step.nextSteps
+    .map((nextStepId) => stepById(nextStepId)?.title)
+    .filter((value): value is string => Boolean(value));
+  return titles.length ? `Next: ${titles.join(" · ")}` : "Next: linked step";
+}
+
+function renderVariablesSummary(values: Record<string, string>): string {
+  const entries = Object.entries(values).filter(([, value]) => value.trim().length > 0).slice(0, 3);
+  if (!entries.length) {
+    return "No stored variables";
+  }
+  return entries.map(([key, value]) => `${key}: ${value}`).join(" · ");
+}
+
+function collectProfileDefaults(): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const key of PROFILE_DEFAULT_KEYS) {
+    const input = refs.detailContent.querySelector<HTMLInputElement>(`[data-profile-default-key="${key}"]`);
+    if (!input) continue;
+    defaults[key] = input.value.trim();
+  }
+  return defaults;
+}
+
+function splitTags(raw: string): string[] {
   return raw
     .split(",")
-    .map((tag) => tag.trim())
+    .map((item) => item.trim())
     .filter(Boolean);
 }
 
-function previewText(value: string) {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return normalized.length > 140 ? `${normalized.slice(0, 140)}…` : normalized;
+function valueFromDetail<T extends HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(id: string): string {
+  const element = refs.detailContent.querySelector<T>(`#${id}`);
+  if (!element) {
+    throw new Error(`Missing detail field #${id}`);
+  }
+  return element.value.trim();
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("zh-CN", {
+function valueOf(container: ParentNode, selector: string): string {
+  const element = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+  return element?.value.trim() ?? "";
+}
+
+function badge(text: string, tone: "brand" | "accent" | "muted" | "ghost"): string {
+  return `<span class="pill pill--${tone}">${escapeHtml(text)}</span>`;
+}
+
+function emptyState(title: string, body: string): string {
+  return `<div class="empty-state"><strong>${escapeHtml(title)}</strong><p>${escapeHtml(body)}</p></div>`;
+}
+
+function setStatus(message: string, isError = false): void {
+  state.status = message;
+  refs.statusText.textContent = message;
+  refs.statusText.dataset.tone = isError ? "error" : "info";
+}
+
+function formatDate(raw: string): string {
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleString(undefined, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(new Date(value));
+  });
 }
 
-function toast(message: string) {
-  statusEl.textContent = message;
-  window.clearTimeout((toast as typeof toast & { timer?: number }).timer);
-  (toast as typeof toast & { timer?: number }).timer = window.setTimeout(() => {
-    statusEl.textContent = DEFAULT_STATUS;
-  }, 2600);
+function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return "Unknown error";
 }
 
-function errorMessage(error: unknown) {
-  if (typeof error === "string" && error.trim()) return error;
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === "object" && error && "message" in error) {
-    const message = String((error as { message?: unknown }).message ?? "").trim();
-    if (message) return message;
-  }
-  return "操作失败，请重试";
-}
-
-function escapeHtml(value: string) {
+function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -759,4 +1488,10 @@ function escapeHtml(value: string) {
     .replace(/'/g, "&#39;");
 }
 
-void run();
+function byId<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) {
+    throw new Error(`Missing element #${id}`);
+  }
+  return element as T;
+}

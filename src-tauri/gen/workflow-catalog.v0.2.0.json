@@ -1,0 +1,277 @@
+{
+  "schema_version": "1.0",
+  "catalog_version": "v0.2.0",
+  "generated_at": "2026-03-16T00:00:00Z",
+  "bundles": [
+    {
+      "id": "bundle-official-feature-delivery",
+      "title": "Feature Delivery",
+      "description": "Generic feature-delivery pack for planning, implementation, optional review, verification, and closure.",
+      "toolchain": "general",
+      "source": "built_in",
+      "bundle_kind": "official",
+      "tags": ["feature-delivery", "planning", "implementation", "release"],
+      "steps": [
+        {
+          "id": "step-feature-plan",
+          "step_key": "planning",
+          "title": "Implementation Plan",
+          "prompt_body": "Plan delivery for {{feature_name}} in {{repo_path}} using {{prd_path}} as the source of truth.",
+          "variables": [
+            { "id": "var-feature-name", "variable_key": "feature_name", "type": "text", "required": true },
+            { "id": "var-repo-path", "variable_key": "repo_path", "type": "path", "required": true },
+            { "id": "var-prd-path", "variable_key": "prd_path", "type": "path", "required": true },
+            { "id": "var-acceptance-focus", "variable_key": "acceptance_focus", "type": "textarea", "required": false },
+            {
+              "id": "var-include-tests",
+              "variable_key": "include_tests",
+              "type": "boolean",
+              "required": true,
+              "default_value": "true"
+            }
+          ],
+          "next_steps_json": ["step-feature-implement", "step-feature-review"]
+        },
+        {
+          "id": "step-feature-implement",
+          "step_key": "implementation",
+          "title": "Implement Main Path",
+          "prompt_body": "Implement {{feature_name}} inside {{repo_path}} on branch {{branch_name}}.",
+          "parent_step_id": "step-feature-plan",
+          "branch_key": "main",
+          "branch_label": "Recommended path",
+          "next_steps_json": ["step-feature-verify"],
+          "variables": [
+            { "id": "var-branch-name", "variable_key": "branch_name", "type": "text", "required": true },
+            {
+              "id": "var-trigger-mode",
+              "variable_key": "trigger_mode",
+              "type": "enum",
+              "required": false,
+              "options": [
+                { "label": "chat", "value": "chat" },
+                { "label": "skill", "value": "skill" }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "step-feature-review",
+          "step_key": "review-branch",
+          "title": "Optional Review Branch",
+          "prompt_body": "Review the current implementation for {{feature_name}} with focus on {{risk_focus}}.",
+          "parent_step_id": "step-feature-plan",
+          "branch_key": "review",
+          "branch_label": "Optional review",
+          "next_steps_json": ["step-feature-verify"],
+          "variables": [
+            { "id": "var-risk-focus", "variable_key": "risk_focus", "type": "textarea", "required": false }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-official-bugfix-loop",
+      "title": "Bugfix Closed Loop",
+      "description": "Generic bugfix pack for triage, reproduction, implementation, verification, and release notes.",
+      "toolchain": "general",
+      "source": "built_in",
+      "bundle_kind": "official",
+      "tags": ["bugfix", "triage", "verification", "release"],
+      "steps": [
+        {
+          "id": "step-bugfix-triage",
+          "step_key": "triage",
+          "title": "Bug Triage",
+          "prompt_body": "Triage bug {{ticket_id}} in {{repo_path}} and summarize impact.",
+          "variables": [
+            { "id": "var-ticket-id", "variable_key": "ticket_id", "type": "text", "required": true },
+            { "id": "var-bug-summary", "variable_key": "bug_summary", "type": "textarea", "required": true }
+          ]
+        },
+        {
+          "id": "step-bugfix-verify",
+          "step_key": "verify",
+          "title": "Verify Fix",
+          "prompt_body": "Verify bugfix {{ticket_id}} with {{verification_commands}}.",
+          "parent_step_id": "step-bugfix-triage",
+          "next_steps_json": [],
+          "variables": [
+            { "id": "var-verification-commands", "variable_key": "verification_commands", "type": "textarea", "required": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-official-review-audit",
+      "title": "Review Audit",
+      "description": "Generic review workflow for correctness, safety, and maintainability audits.",
+      "toolchain": "general",
+      "source": "built_in",
+      "bundle_kind": "official",
+      "tags": ["review", "audit", "quality"],
+      "steps": [
+        {
+          "id": "step-review-scope",
+          "step_key": "scope",
+          "title": "Review Scope",
+          "prompt_body": "Prepare a review for {{artifact_name}} in {{repo_path}}.",
+          "variables": [
+            { "id": "var-artifact-name", "variable_key": "artifact_name", "type": "text", "required": true }
+          ]
+        },
+        {
+          "id": "step-review-summary",
+          "step_key": "summary",
+          "title": "Review Summary",
+          "prompt_body": "Summarize the review for {{artifact_name}} with confidence {{confidence_level}}.",
+          "parent_step_id": "step-review-scope",
+          "next_steps_json": [],
+          "variables": [
+            {
+              "id": "var-confidence-level",
+              "variable_key": "confidence_level",
+              "type": "enum",
+              "required": true,
+              "options": [
+                { "label": "low", "value": "low" },
+                { "label": "medium", "value": "medium" },
+                { "label": "high", "value": "high" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-official-release-closure",
+      "title": "Release Closure",
+      "description": "Generic release pack for deploy prep, validation, communication, and rollback awareness.",
+      "toolchain": "general",
+      "source": "built_in",
+      "bundle_kind": "official",
+      "tags": ["release", "closure", "verification"],
+      "steps": [
+        {
+          "id": "step-release-prep",
+          "step_key": "prep",
+          "title": "Release Prep",
+          "prompt_body": "Prepare release {{version}} using artifact {{artifact_path}}.",
+          "variables": [
+            { "id": "var-version", "variable_key": "version", "type": "text", "required": true },
+            { "id": "var-artifact-path", "variable_key": "artifact_path", "type": "path", "required": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-official-research-planning",
+      "title": "Research Planning",
+      "description": "Generic research pack for framing a problem, exploring options, and producing an actionable plan.",
+      "toolchain": "general",
+      "source": "built_in",
+      "bundle_kind": "official",
+      "tags": ["research", "planning", "prd"],
+      "steps": [
+        {
+          "id": "step-research-intake",
+          "step_key": "intake",
+          "title": "Question Intake",
+          "prompt_body": "Frame research for {{problem_statement}} and target {{target_audience}}.",
+          "variables": [
+            { "id": "var-problem-statement", "variable_key": "problem_statement", "type": "textarea", "required": true },
+            { "id": "var-target-audience", "variable_key": "target_audience", "type": "text", "required": false }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-example-beacon-closure",
+      "title": "Beacon Example Pack",
+      "description": "Personal example pack showing how Beacon materials can hand off into implementation work.",
+      "toolchain": "beacon",
+      "source": "built_in",
+      "seed_kind": "personal_example",
+      "bundle_kind": "personal_example",
+      "tags": ["example", "personal", "developer", "beacon"],
+      "steps": [
+        {
+          "id": "step-example-beacon-start",
+          "step_key": "bootstrap",
+          "title": "Bootstrap Context",
+          "prompt_body": "Bootstrap Beacon materials for {{feature_name}} from {{docs_root}}.",
+          "variables": [
+            { "id": "var-beacon-feature-name", "variable_key": "feature_name", "type": "text", "required": true },
+            { "id": "var-beacon-docs-root", "variable_key": "docs_root", "type": "path", "required": false }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-example-omx-delivery",
+      "title": "OMX Example Pack",
+      "description": "Personal example pack for an OMX-heavy delivery loop.",
+      "toolchain": "omx",
+      "source": "built_in",
+      "seed_kind": "personal_example",
+      "bundle_kind": "personal_example",
+      "tags": ["example", "personal", "developer", "omx"],
+      "steps": [
+        {
+          "id": "step-example-omx-delivery",
+          "step_key": "delivery-loop",
+          "title": "OMX Delivery Loop",
+          "prompt_body": "Use the OMX delivery loop for {{feature_name}} in {{repo_path}}.",
+          "variables": [
+            { "id": "var-omx-feature-name", "variable_key": "feature_name", "type": "text", "required": true },
+            { "id": "var-omx-repo-path", "variable_key": "repo_path", "type": "path", "required": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-example-omc-review",
+      "title": "OMC Example Pack",
+      "description": "Personal example pack for an OMC-style review and execution loop.",
+      "toolchain": "omc",
+      "source": "built_in",
+      "seed_kind": "personal_example",
+      "bundle_kind": "personal_example",
+      "tags": ["example", "personal", "developer", "omc"],
+      "steps": [
+        {
+          "id": "step-example-omc-review",
+          "step_key": "review-loop",
+          "title": "OMC Review Loop",
+          "prompt_body": "Run an OMC review loop for {{artifact_name}} with goal {{review_goal}}.",
+          "variables": [
+            { "id": "var-omc-artifact-name", "variable_key": "artifact_name", "type": "text", "required": true },
+            { "id": "var-omc-review-goal", "variable_key": "review_goal", "type": "textarea", "required": false }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bundle-example-rolo-dev",
+      "title": "rolo-dev Example Pack",
+      "description": "Personal example pack for a rolo-dev service validation loop.",
+      "toolchain": "rolo-dev",
+      "source": "built_in",
+      "seed_kind": "personal_example",
+      "bundle_kind": "personal_example",
+      "tags": ["example", "personal", "developer", "rolo-dev"],
+      "steps": [
+        {
+          "id": "step-example-rolo-dev",
+          "step_key": "service-validation",
+          "title": "rolo-dev Validation",
+          "prompt_body": "Validate service {{service_name}} at gateway {{gateway_path}}.",
+          "variables": [
+            { "id": "var-rolo-service-name", "variable_key": "service_name", "type": "text", "required": true },
+            { "id": "var-rolo-gateway-path", "variable_key": "gateway_path", "type": "path", "required": false }
+          ]
+        }
+      ]
+    }
+  ]
+}
