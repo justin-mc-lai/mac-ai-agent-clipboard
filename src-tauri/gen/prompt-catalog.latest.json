@@ -1,0 +1,1508 @@
+{
+  "schema_version": "1.0",
+  "catalog_version": "v1",
+  "generated_at": "2026-03-15T10:11:53.601778+00:00",
+  "lineage": {
+    "previous_version": null,
+    "generation_mode": "command-template-extract",
+    "llm_ready": true
+  },
+  "sources": [
+    {
+      "toolchain": "beacon",
+      "kind": "command-templates-markdown",
+      "path": "user-prompts/beacon/command-templates.md"
+    },
+    {
+      "toolchain": "oh-my-claudecode",
+      "kind": "command-templates-markdown",
+      "path": "user-prompts/oh-my-claudecode/command-templates.md"
+    },
+    {
+      "toolchain": "oh-my-codex",
+      "kind": "command-templates-markdown",
+      "path": "user-prompts/oh-my-codex/command-templates.md"
+    },
+    {
+      "toolchain": "rolo-dev",
+      "kind": "command-templates-markdown",
+      "path": "user-prompts/rolo-dev/command-templates.md"
+    }
+  ],
+  "categories": [
+    {
+      "id": "cat-system-beacon",
+      "slug": "beacon",
+      "name": "Beacon",
+      "toolchain": "beacon"
+    },
+    {
+      "id": "cat-system-omc",
+      "slug": "omc",
+      "name": "OMC",
+      "toolchain": "oh-my-claudecode"
+    },
+    {
+      "id": "cat-system-omx",
+      "slug": "omx",
+      "name": "OMX",
+      "toolchain": "oh-my-codex"
+    },
+    {
+      "id": "cat-system-rolo-dev",
+      "slug": "rolo-dev",
+      "name": "Rolo Dev",
+      "toolchain": "rolo-dev"
+    }
+  ],
+  "prompts": [
+    {
+      "id": "imported-beacon-beacon-omc-7dedb3e210",
+      "source_key": "beacon:Beacon -> OMC 闭环",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / Beacon -> OMC 闭环",
+      "trigger": "beacon + OMC",
+      "command_template": "beacon workflow start \"current-task\" --project . --version auto\nbeacon status --board --project-root .\n/deep-interview \"clarify the current task using docs/beacon as the source of truth\"\n/oh-my-claudecode:ralplan --direct \"plan the current task using docs/beacon as the source of truth\"\n/team 3:executor \"implement the current task with shared verification and no drift from docs/beacon\"\n/ccg Review the current task against docs/beacon with Codex for architecture and Gemini for UX\nralph: continue the current task until verification is complete",
+      "notes": "适合把产品工作流交给 Claude/OMC 编排执行。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "Beacon -> OMC 闭环",
+        "section_index": 12
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-beacon-omx-d1d78aadd9",
+      "source_key": "beacon:Beacon -> OMX 闭环",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / Beacon -> OMX 闭环",
+      "trigger": "beacon + OMX",
+      "command_template": "beacon workflow start \"current-task\" --project . --version auto\nbeacon status --board --project-root .\n$plan \"implement the current task strictly within docs/beacon materials\"\n$team 3:executor \"implement the current task safely with shared verification based on docs/beacon\"\n/prompts:architect \"review the implementation boundary against docs/beacon\"\n$ralph \"continue the current task until verification is complete\"",
+      "notes": "产品物料先行，开发执行后置。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "Beacon -> OMX 闭环",
+        "section_index": 11
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-bootstrap-9069fbb4aa",
+      "source_key": "beacon:Bootstrap 与环境校验",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / Bootstrap 与环境校验",
+      "trigger": "beacon doctor",
+      "command_template": "beacon doctor setup-context --project-root .\nbeacon doctor verify-context --project-root . --strict\nbeacon doctor verify-delivery --project-root . --version v1.1.1 --strict --json",
+      "notes": "适合在正式启动工作流前校验上下文和交付完整性。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "Bootstrap 与环境校验",
+        "section_index": 1
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-debug-f4b2bd18c4",
+      "source_key": "beacon:Debug 与记忆闭环",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / Debug 与记忆闭环",
+      "trigger": "debug + remember + recall + save + resume",
+      "command_template": "beacon debug status --project-root .\nbeacon recall \"current-task\" --project-root .\nbeacon save \"current-task\" --project-root .\nbeacon resume latest --project-root .",
+      "notes": "适合断点续跑、经验回看和状态修复。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "Debug 与记忆闭环",
+        "section_index": 9
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-team-ralph-bridge-dec7b91ca3",
+      "source_key": "beacon:Team 与 Ralph Bridge 协作",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / Team 与 Ralph Bridge 协作",
+      "trigger": "team + ralph-bridge",
+      "command_template": "beacon team start \"current-task delivery collaboration\" --runtime auto --project .\nbeacon team status \"current-task-delivery-collaboration\" --project .\nbeacon team report \"current-task-delivery-collaboration\" --project .\nbeacon ralph-bridge start work --project .\nbeacon ralph-bridge status --project .",
+      "notes": "适合多人协作和长任务桥接。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "Team 与 Ralph Bridge 协作",
+        "section_index": 10
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-f3dbcab1f0",
+      "source_key": "beacon:主链最小闭环",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / 主链最小闭环",
+      "trigger": "beacon workflow",
+      "command_template": "beacon workflow start \"current-task\" --project . --version auto\nbeacon workflow status --project . --version auto\nbeacon workflow gate --project . --version auto",
+      "notes": "适合大多数标准需求。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "主链最小闭环",
+        "section_index": 3
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-194a4e2fef",
+      "source_key": "beacon:分阶段生成需求物料",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / 分阶段生成需求物料",
+      "trigger": "think + user-story + prd + test-case",
+      "command_template": "beacon think start \"current-task\" --project .\nbeacon user-story create \"current-task\" --project . --version auto\nbeacon prd create \"current-task\" --project . --version auto\nbeacon test-case create \"current-task\" --project . --version auto --type all",
+      "notes": "适合你想明确控制每个阶段而不是直接 workflow。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "分阶段生成需求物料",
+        "section_index": 4
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-2edb2ea1ef",
+      "source_key": "beacon:当前状态与报告",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / 当前状态与报告",
+      "trigger": "beacon status + report",
+      "command_template": "beacon status --board --project-root . --version auto\nbeacon report --machine --project-root . --version auto latest",
+      "notes": "适合快速看板和机器可读摘要。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "当前状态与报告",
+        "section_index": 2
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-335e2d4195",
+      "source_key": "beacon:提示路由与执行计划",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / 提示路由与执行计划",
+      "trigger": "beacon prompt",
+      "command_template": "beacon prompt optimize \"请基于当前上下文规划并推进当前任务\" --project-root . --version auto\nbeacon prompt catalog --project-root . --version auto",
+      "notes": "适合自然语言入口和 catalog 检查。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "提示路由与执行计划",
+        "section_index": 7
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-beacon-d1d0e1722d",
+      "source_key": "beacon:测试、反馈、发布收口",
+      "toolchain": "beacon",
+      "category_id": "cat-system-beacon",
+      "title": "Beacon / 测试、反馈、发布收口",
+      "trigger": "auto-test + feedback + gate + release + report",
+      "command_template": "beacon auto-test status --project .\nbeacon feedback sync latest --project-root .\nbeacon gate check release --project-root . --version auto\nbeacon release check v1.1.1 --project .\nbeacon report latest acceptance-audit --project-root . --version v1.1.1 --feature current-task --write",
+      "notes": "适合开发完成后的最终交付判断。",
+      "tags": [
+        "beacon",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "测试、反馈、发布收口",
+        "section_index": 8
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-ask-eec0481705",
+      "source_key": "oh-my-claudecode:Ask 顾问链路",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / Ask 顾问链路",
+      "trigger": "omc ask",
+      "command_template": "omc ask claude \"review the current task and summarize the main risks\"\nomc ask codex --prompt \"identify architecture and implementation risks for the current task\"\nomc ask gemini --prompt \"propose UX, content, or usability improvements for the current task\"",
+      "notes": "适合 advisor-first 的决策流。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "Ask 顾问链路",
+        "section_index": 11
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-beacon-omc-7dedb3e210",
+      "source_key": "oh-my-claudecode:Beacon -> OMC 闭环",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / Beacon -> OMC 闭环",
+      "trigger": "beacon + OMC",
+      "command_template": "beacon workflow start \"current-task\" --project \".\" --version auto\nbeacon status --board --project-root .\n/deep-interview \"clarify the current task using docs/beacon as the source of truth\"\n/oh-my-claudecode:ralplan --direct \"create the execution plan for the current task using docs/beacon as the source of truth\"\n/team 3:executor \"implement the current task with shared verification and no drift from docs/beacon\"\n/ccg Review the current task against docs/beacon with Codex for architecture and Gemini for UX\nralph: continue the current task until verification is complete",
+      "notes": "适合产品物料先行，再由 OMC 执行交付。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "Beacon -> OMC 闭环",
+        "section_index": 14
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-ccg-8f215673b4",
+      "source_key": "oh-my-claudecode:CCG 联合顾问评审",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / CCG 联合顾问评审",
+      "trigger": "/ccg",
+      "command_template": "/ccg Review the current task with architecture via Codex and UX via Gemini",
+      "notes": "多模型联合评审的最稳入口。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "CCG 联合顾问评审",
+        "section_index": 10
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-omc-f06be7f6b0",
+      "source_key": "oh-my-claudecode:OMC 初始化",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / OMC 初始化",
+      "trigger": "/omc-setup",
+      "command_template": "/omc-setup",
+      "notes": "安装或刷新 OMC 配置与技能面。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "OMC 初始化",
+        "section_index": 1
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-omc-c6f2fafb82",
+      "source_key": "oh-my-claudecode:OMC 环境诊断",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / OMC 环境诊断",
+      "trigger": "/omc-doctor",
+      "command_template": "/omc-doctor",
+      "notes": "检查安装、环境、技能、配置与运行时问题。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "OMC 环境诊断",
+        "section_index": 2
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-tmux-cli-891f317b7d",
+      "source_key": "oh-my-claudecode:tmux CLI 工作者快捷语法",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / tmux CLI 工作者快捷语法",
+      "trigger": "omc team",
+      "command_template": "omc team 2:codex \"review the current task for architecture and security\"\nomc team 2:gemini \"review the current task for UX clarity and documentation quality\"",
+      "notes": "适合显式拉起 Codex / Gemini worker panes。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "tmux CLI 工作者快捷语法",
+        "section_index": 7
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-tmux-cli-start-b72eaa97e2",
+      "source_key": "oh-my-claudecode:tmux CLI 工作者显式 start 语法",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / tmux CLI 工作者显式 start 语法",
+      "trigger": "omc team start",
+      "command_template": "omc team start --agent codex --count 2 --task \"review the current task for architecture and security\" --new-window\nomc team start --agent gemini --count 2 --task \"review the current task for UX clarity and documentation quality\" --new-window",
+      "notes": "适合需要更明确的 CLI job control。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "tmux CLI 工作者显式 start 语法",
+        "section_index": 8
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-514f5686a2",
+      "source_key": "oh-my-claudecode:团队模式并行执行",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 团队模式并行执行",
+      "trigger": "/team",
+      "command_template": "/team 3:executor \"implement the current task with shared verification\"",
+      "notes": "OMC 标准执行面。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "团队模式并行执行",
+        "section_index": 6
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-team-da748281ca",
+      "source_key": "oh-my-claudecode:最新 Team 状态与收尾",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 最新 Team 状态与收尾",
+      "trigger": "omc team status",
+      "command_template": "TEAM_NAME=\"$(basename \"$(ls -dt .omc/state/team/* 2>/dev/null | head -n 1)\")\"\nomc team status \"$TEAM_NAME\" --json\nomc team resume \"$TEAM_NAME\"\nomc team shutdown \"$TEAM_NAME\" --force",
+      "notes": "适合已有 Team 运行态时做检查、恢复、收尾。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "最新 Team 状态与收尾",
+        "section_index": 9
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-8473157657",
+      "source_key": "oh-my-claudecode:标准共识计划",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 标准共识计划",
+      "trigger": "/oh-my-claudecode:ralplan",
+      "command_template": "/oh-my-claudecode:ralplan \"create a consensus plan for the current task\"",
+      "notes": "推荐替代旧的 `plan this` 口径。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "标准共识计划",
+        "section_index": 4
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-788b11b6cc",
+      "source_key": "oh-my-claudecode:自动推进与持续推进",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 自动推进与持续推进",
+      "trigger": "autopilot: + ralph:",
+      "command_template": "autopilot: take the current task from analysis through implementation and verification\nralph: continue the current task until it is complete and verified",
+      "notes": "前者偏 autonomous，后者偏 persistence。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "自动推进与持续推进",
+        "section_index": 12
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-fc237adbbb",
+      "source_key": "oh-my-claudecode:运行态与限流恢复",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 运行态与限流恢复",
+      "trigger": "omc wait",
+      "command_template": "omc hud\nomc wait\nomc wait --start",
+      "notes": "适合观察会话、限流自动恢复、HUD 检查。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "运行态与限流恢复",
+        "section_index": 13
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-e5610ada4e",
+      "source_key": "oh-my-claudecode:需求澄清",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 需求澄清",
+      "trigger": "/deep-interview",
+      "command_template": "/deep-interview \"clarify the current task first, expose the hidden assumptions, and identify the blocking questions before any implementation\"",
+      "notes": "进入编码前的需求收敛入口。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "需求澄清",
+        "section_index": 3
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omc-1a57091fd1",
+      "source_key": "oh-my-claudecode:高风险共识计划",
+      "toolchain": "oh-my-claudecode",
+      "category_id": "cat-system-omc",
+      "title": "OMC / 高风险共识计划",
+      "trigger": "/oh-my-claudecode:ralplan",
+      "command_template": "/oh-my-claudecode:ralplan --deliberate \"create a consensus plan for the current task with expanded risk review and verification\"",
+      "notes": "适合 auth/security/migration/public API breakage。",
+      "tags": [
+        "omc",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-claudecode/command-templates.md",
+        "section": "高风险共识计划",
+        "section_index": 5
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-omx-da749ddd36",
+      "source_key": "oh-my-codex:OMX 初始化",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / OMX 初始化",
+      "trigger": "omx setup",
+      "command_template": "omx setup",
+      "notes": "安装或刷新 prompts、skills、config、AGENTS。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "OMX 初始化",
+        "section_index": 1
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-omx-b08fbbec95",
+      "source_key": "oh-my-codex:OMX 环境诊断",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / OMX 环境诊断",
+      "trigger": "omx doctor --team",
+      "command_template": "omx doctor --team",
+      "notes": "检查安装、tmux、Team runtime、配置完整性。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "OMX 环境诊断",
+        "section_index": 2
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-readme-6fab10f817",
+      "source_key": "oh-my-codex:README 首选执行闭环",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / README 首选执行闭环",
+      "trigger": "$plan + $team + /prompts:*",
+      "command_template": "$plan \"ship OAuth callback safely\"\n$team 3:executor \"implement safely with shared verification\"\n/prompts:architect \"review the boundary decisions\"\n/prompts:executor \"take the next scoped task\"",
+      "notes": "保留 OMX README 原始高质量示例，适合作为复制入口。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "README 首选执行闭环",
+        "section_index": 6
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-team-api-412d8c8cf0",
+      "source_key": "oh-my-codex:Team API 结构化检查",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / Team API 结构化检查",
+      "trigger": "omx team api",
+      "command_template": "TEAM_NAME=\"$(basename \"$(ls -dt .omx/state/team/* 2>/dev/null | head -n 1)\")\"\nomx team api list-tasks --input \"{\\\"team_name\\\":\\\"$TEAM_NAME\\\"}\" --json\nomx team api get-summary --input \"{\\\"team_name\\\":\\\"$TEAM_NAME\\\"}\" --json",
+      "notes": "适合需要结构化查看 task / summary 时使用。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "Team API 结构化检查",
+        "section_index": 12
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-ecc42e04e1",
+      "source_key": "oh-my-codex:先探索再计划",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 先探索再计划",
+      "trigger": "omx explore + $plan",
+      "command_template": "omx explore --prompt \"find the files, symbols, and call paths related to the current task\"\n$plan \"based on the current codebase, plan the current task with explicit verification and minimum-change execution\"",
+      "notes": "适合旧仓库或上下文不清的代码任务。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "先探索再计划",
+        "section_index": 8
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-ad7c172654",
+      "source_key": "oh-my-codex:取消当前执行模式",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 取消当前执行模式",
+      "trigger": "omx cancel",
+      "command_template": "omx cancel",
+      "notes": "用于结束当前激活的 long-running mode。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "取消当前执行模式",
+        "section_index": 4
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-beacon-ed9c956cc4",
+      "source_key": "oh-my-codex:基于 Beacon 物料执行",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 基于 Beacon 物料执行",
+      "trigger": "beacon + OMX",
+      "command_template": "beacon workflow start \"current-task\" --project \".\" --version auto\nbeacon status --board --project-root .\n$plan \"implement the current task strictly within docs/beacon materials\"\n$team 3:executor \"implement the current task safely with shared verification based on docs/beacon\"\n/prompts:architect \"review the implementation boundary against docs/beacon\"\n$ralph \"continue the current task until verification is complete\"",
+      "notes": "这是 Beacon -> OMX 的完整闭环模板。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "基于 Beacon 物料执行",
+        "section_index": 14
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-team-da748281ca",
+      "source_key": "oh-my-codex:最新 Team 状态与收尾",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 最新 Team 状态与收尾",
+      "trigger": "omx team status",
+      "command_template": "TEAM_NAME=\"$(basename \"$(ls -dt .omx/state/team/* 2>/dev/null | head -n 1)\")\"\nomx team status \"$TEAM_NAME\" --json\nomx team await \"$TEAM_NAME\" --timeout-ms 120000\nomx team resume \"$TEAM_NAME\"\nomx team shutdown \"$TEAM_NAME\"",
+      "notes": "适合已经有 `.omx/state/team/*` 运行态时做检查、等待、恢复与收尾。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "最新 Team 状态与收尾",
+        "section_index": 11
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-d0fd82d139",
+      "source_key": "oh-my-codex:查看帮助与版本",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 查看帮助与版本",
+      "trigger": "omx help",
+      "command_template": "omx help\nomx version",
+      "notes": "用于核对当前 CLI 入口与版本。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "查看帮助与版本",
+        "section_index": 5
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-6301843d0e",
+      "source_key": "oh-my-codex:查看运行态",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 查看运行态",
+      "trigger": "omx status",
+      "command_template": "omx status",
+      "notes": "查看当前激活模式和状态。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "查看运行态",
+        "section_index": 3
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-team-runtime-d7447e55c8",
+      "source_key": "oh-my-codex:用 Team Runtime 做并行执行",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 用 Team Runtime 做并行执行",
+      "trigger": "$team",
+      "command_template": "$team 3:executor \"implement the current task with shared verification\"",
+      "notes": "适合代码改动为主的并行执行。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "用 Team Runtime 做并行执行",
+        "section_index": 9
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-team-runtime-2a6cef9135",
+      "source_key": "oh-my-codex:用 Team Runtime 做并行摸底",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 用 Team Runtime 做并行摸底",
+      "trigger": "$team",
+      "command_template": "$team 2:explore \"map the files, symbols, and call paths for the current task\"",
+      "notes": "适合调查与规划阶段。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "用 Team Runtime 做并行摸底",
+        "section_index": 10
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-sparkshell-pane-a47a289cdc",
+      "source_key": "oh-my-codex:用 sparkshell 看 pane 与长日志",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 用 sparkshell 看 pane 与长日志",
+      "trigger": "omx sparkshell",
+      "command_template": "omx sparkshell git --version\nomx sparkshell --tmux-pane %12 --tail-lines 400",
+      "notes": "适合看环境、长日志、tmux pane 关键输出。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "用 sparkshell 看 pane 与长日志",
+        "section_index": 13
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-omx-4ee556d8e5",
+      "source_key": "oh-my-codex:通用执行闭环",
+      "toolchain": "oh-my-codex",
+      "category_id": "cat-system-omx",
+      "title": "OMX / 通用执行闭环",
+      "trigger": "$plan + $team + /prompts:*",
+      "command_template": "$plan \"ship the current task safely\"\n$team 3:executor \"implement the current task safely with shared verification\"\n/prompts:architect \"review the boundary decisions for the current task\"\n/prompts:executor \"take the next scoped task for the current task\"",
+      "notes": "适合大多数当前任务，不依赖手工填参。",
+      "tags": [
+        "omx",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/oh-my-codex/command-templates.md",
+        "section": "通用执行闭环",
+        "section_index": 7
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-xlsx-3885c00a08",
+      "source_key": "rolo-dev:工单 + XLSX 联合排查",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 工单 + XLSX 联合排查",
+      "trigger": "rolo-dev triage",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" triage --ticket KZFJ-950 --xlsx .docs/dev/debug --keyword 1357",
+      "notes": "最常用的排障闭环模板。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "工单 + XLSX 联合排查",
+        "section_index": 7
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-xlsx-81092fcd1d",
+      "source_key": "rolo-dev:扫描 XLSX 证据",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 扫描 XLSX 证据",
+      "trigger": "rolo-dev xlsx",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" xlsx .docs/dev/debug --max-rows 40",
+      "notes": "数据导出证据的只读检查入口。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "扫描 XLSX 证据",
+        "section_index": 6
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-779cd3b890",
+      "source_key": "rolo-dev:拉工单",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 拉工单",
+      "trigger": "rolo-dev ticket",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" ticket --ticket KZFJ-950",
+      "notes": "已知票号时直接拉背景。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "拉工单",
+        "section_index": 4
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-workitem-id-ec773d06dd",
+      "source_key": "rolo-dev:按 workitem id 拉工单",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 按 workitem id 拉工单",
+      "trigger": "rolo-dev ticket --workitem-id",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" ticket --workitem-id 44c1cf2449f012c9e083d816a0",
+      "notes": "已知 workitem id 时直接拉取。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "按 workitem id 拉工单",
+        "section_index": 5
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-122300a759",
+      "source_key": "rolo-dev:本地冒烟",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 本地冒烟",
+      "trigger": "rolo-dev env smoke",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" env smoke",
+      "notes": "改动后验证主链路。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "本地冒烟",
+        "section_index": 3
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-omc-deee3135f3",
+      "source_key": "rolo-dev:本地排障 -> OMC 修复",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 本地排障 -> OMC 修复",
+      "trigger": "rolo-dev + OMC",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" env status\n\"$ROLO_DEV\" triage --ticket KZFJ-950 --xlsx .docs/dev/debug --keyword 1357\n/deep-interview \"clarify the remaining uncertainty in the current rolo bug based on the triage evidence\"\n/team 3:executor \"implement the bugfix with shared verification based on the current rolo triage evidence\"\n/ccg Review the bugfix plan and implementation with Codex for architecture and Gemini for UX or documentation impact\nralph: continue until the bugfix is verified",
+      "notes": "适合交给 OMC 做多代理协同修复。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "本地排障 -> OMC 修复",
+        "section_index": 9
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-omx-303ded2fdd",
+      "source_key": "rolo-dev:本地排障 -> OMX 修复",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 本地排障 -> OMX 修复",
+      "trigger": "rolo-dev + OMX",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" env status\n\"$ROLO_DEV\" triage --ticket KZFJ-950 --xlsx .docs/dev/debug --keyword 1357\n$plan \"implement the bugfix based on the current rolo triage evidence\"\n$team 3:executor \"implement the bugfix with shared verification based on the current rolo triage evidence\"\n$ralph \"continue until the bugfix is verified\"",
+      "notes": "适合证据先行的修 Bug 流。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "本地排障 -> OMX 修复",
+        "section_index": 8
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-46724d27d9",
+      "source_key": "rolo-dev:环境状态检查",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 环境状态检查",
+      "trigger": "rolo-dev env status",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" env status",
+      "notes": "快速查看服务、端口和健康状态。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "环境状态检查",
+        "section_index": 1
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    },
+    {
+      "id": "imported-rolo-dev-a40c9e82e1",
+      "source_key": "rolo-dev:环境重启与日志检查",
+      "toolchain": "rolo-dev",
+      "category_id": "cat-system-rolo-dev",
+      "title": "Rolo Dev / 环境重启与日志检查",
+      "trigger": "rolo-dev env restart|logs",
+      "command_template": "ROLO_DEV=\"./rolo-dev/scripts/rolo_dev.sh\"; [ -x \"$ROLO_DEV\" ] || ROLO_DEV=\"$HOME/.agents/skills/rolo-dev/scripts/rolo_dev.sh\"; \"$ROLO_DEV\" env restart\n\"$ROLO_DEV\" env logs",
+      "notes": "联调异常、服务状态不稳时使用。",
+      "tags": [
+        "rolo-dev",
+        "command-template"
+      ],
+      "source": {
+        "file": "user-prompts/rolo-dev/command-templates.md",
+        "section": "环境重启与日志检查",
+        "section_index": 2
+      },
+      "custom": {
+        "aliases": [],
+        "llm_hint": "",
+        "notes_override": null
+      },
+      "evolution": {
+        "introduced_in": "v1",
+        "carried_from_version": null,
+        "llm_revision": 0,
+        "manual_revision": 0
+      }
+    }
+  ],
+  "excluded_prompts": [
+    {
+      "toolchain": "beacon",
+      "title": "产品分析扩展包",
+      "source_key": "beacon:产品分析扩展包",
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "产品分析扩展包",
+        "section_index": 5
+      },
+      "reason_codes": [
+        "non_command_line:请依次使用 beacon analyze、beacon brainstorm、beacon jtbd、beacon persona、beacon kano、beacon moscow、beacon version、beacon roadmap，围绕当前任务补齐分析、优先级、版本拆分和路线图"
+      ]
+    },
+    {
+      "toolchain": "beacon",
+      "title": "技术与设计规格包",
+      "source_key": "beacon:技术与设计规格包",
+      "source": {
+        "file": "user-prompts/beacon/command-templates.md",
+        "section": "技术与设计规格包",
+        "section_index": 6
+      },
+      "reason_codes": [
+        "non_command_line:请依次使用 beacon api-design、beacon data-dictionary、beacon ui-spec、beacon wireframe、beacon design，围绕当前任务补齐接口、数据、页面和设计验证规格"
+      ]
+    }
+  ],
+  "stats": {
+    "prompt_count": 47,
+    "excluded_count": 2,
+    "toolchain_counts": {
+      "beacon": 10,
+      "oh-my-claudecode": 14,
+      "oh-my-codex": 14,
+      "rolo-dev": 9
+    }
+  }
+}

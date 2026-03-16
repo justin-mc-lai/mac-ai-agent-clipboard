@@ -1,0 +1,28 @@
+[package]
+name = "mac-ai-agent-clipboard"
+version = "0.1.0"
+description = "A local-first macOS prompt clipboard for AI agent workflows"
+authors = ["Codex"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "mac_ai_agent_clipboard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+arboard = "3"
+global-hotkey = "0.7"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", features = ["tray-icon"] }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4"] }
