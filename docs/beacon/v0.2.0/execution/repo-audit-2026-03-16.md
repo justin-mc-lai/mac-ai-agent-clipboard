@@ -34,20 +34,33 @@
 
 - `node --test tests/v020-contract.test.mjs` → PASS
 - `cargo test --manifest-path src-tauri/Cargo.toml` → PASS (`18 passed; 0 failed`)
+- `npx tsc --noEmit --project tsconfig.json` → PASS (`0 errors; 0 warnings`)
 - `pnpm build` → PASS
 - `pnpm tauri build` → PASS
 - `pnpm verify:v020` → PASS
+- `git status -sb` / `git rev-parse HEAD` vs `@{u}` → clean and synced with `origin/main`
 
 ### 产物
 
 - `src-tauri/target/release/bundle/macos/AI Agent Clipboard.app`
 - `src-tauri/target/release/bundle/dmg/AI Agent Clipboard_0.2.0_aarch64.dmg`
 
+## 代码质量复核备注
+
+- Workflow contract test 已覆盖：
+  - 官方通用 pack 与个人示例 pack 边界
+  - step / variable / branch-aware schema
+  - Rust command surface 与 SQLite workflow 表结构
+- Rust workflow 单测覆盖：
+  - render default merge / required validation
+  - rendered copy 写入 history
+  - built-in bundle 另存为用户变体
+- TypeScript 目录诊断清洁，当前无单独 lint 脚本，因此以 `tsc --noEmit` 作为前端静态检查基线。
+
 ## 结论
 
 截至 2026-03-16，本仓库已经从 v0.1.0 prompt clipboard 收敛为 v0.2.0 workflow clipboard，并通过本地 contract / test / build / packaging 验证。
 
-仍待 release lane 收尾的事项：
+当前 mandatory release evidence 已齐备；剩余仅为可选增强项：
 
-- Git commit / push evidence
 - 可选 UI screenshots
