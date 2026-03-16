@@ -13,15 +13,15 @@ use uuid::Uuid;
 use crate::imported_skill_prompts::{imported_skill_categories, imported_skill_prompts};
 use crate::models::{
     AppCapabilities, AppSettings, Category, ClipboardDraftPayload, ClipboardHistoryItem,
-    CopyPromptOutcome, CopyRenderedStepOutcome, LibrarySnapshot, PickerView, Prompt,
-    PromptFilters, PromptSource, RenderPreview, RenderHistoryItem, SaveBundleVariantInput,
-    SaveProfileInput, SavePromptDraft, SavePromptOutcome, SettingsUpdate, TemplateBundle,
-    TemplateBundleDetail, TemplateProfile, TemplateStep, TemplateVariable, UpdateProfileInput,
-    UpdatePromptInput, UpdateUserBundleInput, WorkflowWorkspaceSnapshot,
+    CopyPromptOutcome, CopyRenderedStepOutcome, CreateWorkflowFromPromptsInput, LibrarySnapshot,
+    PickerView, Prompt, PromptFilters, PromptSource, RenderHistoryItem, RenderPreview,
+    SaveBundleVariantInput, SaveProfileInput, SavePromptDraft, SavePromptOutcome, SettingsUpdate,
+    TemplateBundle, TemplateBundleDetail, TemplateProfile, TemplateStep, TemplateVariable,
+    UpdateProfileInput, UpdatePromptInput, UpdateUserBundleInput, WorkflowWorkspaceSnapshot,
 };
 use crate::workflow;
 
-const BUILT_IN_SEED_VERSION: &str = "v0.2.0";
+const BUILT_IN_SEED_VERSION: &str = "v0.2.1";
 // workflow schema: template_bundles, template_steps, template_variables, template_profiles, rendered_history, parent_step_id, branch_key, next_steps_json
 
 const SYSTEM_CATEGORIES: &[(&str, &str, &str)] = &[
@@ -293,10 +293,23 @@ impl AppService {
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         let existing_ids = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         for prompt_id in existing_ids {
-            if !active_ids.iter().any(|active| active == &prompt_id) {
-                self.connection
-                    .execute("DELETE FROM prompts WHERE id = ?1", params![prompt_id])?;
+            if active_ids.iter().any(|active| active == &prompt_id) {
+                continue;
             }
+            let referenced = self.connection.query_row(
+                "SELECT COUNT(1) FROM prompts WHERE source_prompt_id = ?1",
+                params![prompt_id.as_str()],
+                |row| row.get::<_, i64>(0),
+            )?;
+            if referenced > 0 {
+                self.connection.execute(
+                    "UPDATE prompts SET is_hidden = 1, updated_at = ?1 WHERE id = ?2",
+                    params![now_string(), prompt_id.as_str()],
+                )?;
+                continue;
+            }
+            self.connection
+                .execute("DELETE FROM prompts WHERE id = ?1", params![prompt_id])?;
         }
         Ok(())
     }
@@ -744,6 +757,13 @@ impl AppService {
         workflow::get_bundle_detail(&self.connection, bundle_id)
     }
 
+    pub fn create_workflow_from_prompts(
+        &self,
+        input: CreateWorkflowFromPromptsInput,
+    ) -> Result<TemplateBundleDetail> {
+        workflow::create_workflow_from_prompts(&self.connection, input)
+    }
+
     pub fn list_steps_by_bundle(&self, bundle_id: &str) -> Result<Vec<TemplateStep>> {
         workflow::list_steps_by_bundle(&self.connection, bundle_id)
     }
@@ -766,7 +786,12 @@ impl AppService {
         variables_json: serde_json::Value,
         profile_id: Option<String>,
     ) -> Result<RenderPreview> {
-        workflow::render_step_prompt(&self.connection, step_id, variables_json, profile_id.as_deref())
+        workflow::render_step_prompt(
+            &self.connection,
+            step_id,
+            variables_json,
+            profile_id.as_deref(),
+        )
     }
 
     pub fn copy_rendered_step_prompt(
@@ -799,7 +824,11 @@ impl AppService {
         workflow::update_profile(&self.connection, input)
     }
 
-    pub fn toggle_bundle_favorite(&self, bundle_id: &str, favorite: bool) -> Result<TemplateBundle> {
+    pub fn toggle_bundle_favorite(
+        &self,
+        bundle_id: &str,
+        favorite: bool,
+    ) -> Result<TemplateBundle> {
         workflow::toggle_bundle_favorite(&self.connection, bundle_id, favorite)
     }
 
@@ -1632,6 +1661,57 @@ mod tests {
                 service.settings().expect("settings").built_in_seed_version,
                 BUILT_IN_SEED_VERSION
             );
+        }
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn stale_built_in_prompt_referenced_by_user_copy_should_be_preserved() {
+        let path =
+            std::env::temp_dir().join(format!("preserve-stale-{}.sqlite3", uuid::Uuid::new_v4()));
+        {
+            let mut service = AppService::new_at_for_tests(&path).expect("service");
+            service
+                .connection
+                .execute(
+                    "INSERT INTO prompts (id, title, body, body_normalized, content_hash, category_id, tags_json, favorite, source, source_prompt_id, is_hidden, usage_count, duplicate_hits, created_at, updated_at, last_copied_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 0, 'built_in', NULL, 0, 0, 0, ?7, ?7, NULL)",
+                    params![
+                        "builtin-obsolete-referenced",
+                        "Obsolete Built-in",
+                        "obsolete body",
+                        "obsolete body",
+                        "hash-obsolete",
+                        "cat-system-general",
+                        "2026-03-16T00:00:00Z"
+                    ],
+                )
+                .expect("insert obsolete built-in");
+            service
+                .insert_prompt(
+                    "Obsolete Built-in（我的）",
+                    "obsolete body",
+                    "obsolete body",
+                    "hash-obsolete-user",
+                    "cat-system-general",
+                    &[],
+                    false,
+                    PromptSource::UserSaved,
+                    Some("builtin-obsolete-referenced"),
+                )
+                .expect("create user copy");
+            service
+                .write_setting("built_in_seed_version", "v0.1.0")
+                .expect("downgrade seed version");
+        }
+        {
+            let service = AppService::new_at_for_tests(&path).expect("reopened service");
+            let preserved = service
+                .get_prompt("builtin-obsolete-referenced")
+                .expect("lookup")
+                .expect("preserved prompt");
+            assert_eq!(preserved.source, PromptSource::BuiltIn);
+            assert!(preserved.is_hidden);
         }
 
         let _ = fs::remove_file(path);

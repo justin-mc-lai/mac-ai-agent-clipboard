@@ -173,8 +173,8 @@ impl Default for AppSettings {
             picker_hotkey: "Alt+Space".into(),
             save_hotkey: "Ctrl+Alt+S".into(),
             default_category_id: "cat-system-general".into(),
-            built_in_seed_version: "v0.2.0".into(),
-            workflow_seed_version: "v0.2.0".into(),
+            built_in_seed_version: "v0.2.1".into(),
+            workflow_seed_version: "v0.2.1".into(),
         }
     }
 }
@@ -311,6 +311,7 @@ pub struct TemplateBundle {
     pub source_bundle_id: Option<String>,
     pub favorite: bool,
     pub is_hidden: bool,
+    pub save_state: String,
     pub sort_order: i64,
     pub step_count: i64,
     pub variable_count: i64,
@@ -335,6 +336,8 @@ pub struct TemplateStep {
     pub branch_key: Option<String>,
     pub branch_label: Option<String>,
     pub next_steps: Vec<String>,
+    pub source_prompt_id: Option<String>,
+    pub prompt_source_mode: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -447,6 +450,24 @@ pub struct SaveBundleVariantInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct CreateWorkflowFromPromptsInput {
+    pub prompt_ids: Vec<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub toolchain: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub save_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct EditableStepInput {
     pub id: String,
     pub title: String,
@@ -454,6 +475,20 @@ pub struct EditableStepInput {
     pub prompt_body: String,
     pub trigger_type: String,
     pub copy_mode: String,
+    #[serde(default)]
+    pub recommended_order: Option<i64>,
+    #[serde(default)]
+    pub parent_step_id: Option<String>,
+    #[serde(default)]
+    pub branch_key: Option<String>,
+    #[serde(default)]
+    pub branch_label: Option<String>,
+    #[serde(default)]
+    pub next_steps: Vec<String>,
+    #[serde(default)]
+    pub source_prompt_id: Option<String>,
+    #[serde(default)]
+    pub prompt_source_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

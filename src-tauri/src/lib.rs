@@ -12,10 +12,10 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::models::{
     AppCapabilities, AppSettings, ClipboardDraftPayload, ClipboardHistoryItem, CopyPromptOutcome,
-    CopyRenderedStepOutcome, LibrarySnapshot, Prompt, PromptFilters, RenderPreview,
-    RenderHistoryItem, SaveBundleVariantInput, SaveProfileInput, SavePromptDraft,
-    SavePromptOutcome, SettingsUpdate, TemplateBundle, TemplateBundleDetail, TemplateProfile,
-    TemplateStep, TemplateVariable, UpdateProfileInput, UpdatePromptInput,
+    CopyRenderedStepOutcome, CreateWorkflowFromPromptsInput, LibrarySnapshot, Prompt,
+    PromptFilters, RenderHistoryItem, RenderPreview, SaveBundleVariantInput, SaveProfileInput,
+    SavePromptDraft, SavePromptOutcome, SettingsUpdate, TemplateBundle, TemplateBundleDetail,
+    TemplateProfile, TemplateStep, TemplateVariable, UpdateProfileInput, UpdatePromptInput,
     UpdateUserBundleInput, WorkflowWorkspaceSnapshot,
 };
 use crate::service::AppService;
@@ -312,6 +312,18 @@ fn save_bundle_variant(
 }
 
 #[tauri::command]
+fn create_workflow_from_prompts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: CreateWorkflowFromPromptsInput,
+) -> Result<TemplateBundleDetail, String> {
+    let detail = with_service(state, |service| service.create_workflow_from_prompts(input))
+        .map_err(error_to_string)?;
+    shell::emit_library_changed(&app);
+    Ok(detail)
+}
+
+#[tauri::command]
 fn update_user_bundle(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -329,8 +341,8 @@ fn create_profile(
     state: State<'_, AppState>,
     input: SaveProfileInput,
 ) -> Result<TemplateProfile, String> {
-    let profile = with_service(state, |service| service.create_profile(input))
-        .map_err(error_to_string)?;
+    let profile =
+        with_service(state, |service| service.create_profile(input)).map_err(error_to_string)?;
     shell::emit_library_changed(&app);
     Ok(profile)
 }
@@ -341,8 +353,8 @@ fn update_profile(
     state: State<'_, AppState>,
     input: UpdateProfileInput,
 ) -> Result<TemplateProfile, String> {
-    let profile = with_service(state, |service| service.update_profile(input))
-        .map_err(error_to_string)?;
+    let profile =
+        with_service(state, |service| service.update_profile(input)).map_err(error_to_string)?;
     shell::emit_library_changed(&app);
     Ok(profile)
 }
@@ -354,8 +366,10 @@ fn toggle_bundle_favorite(
     bundle_id: String,
     favorite: bool,
 ) -> Result<TemplateBundle, String> {
-    let bundle = with_service(state, |service| service.toggle_bundle_favorite(&bundle_id, favorite))
-        .map_err(error_to_string)?;
+    let bundle = with_service(state, |service| {
+        service.toggle_bundle_favorite(&bundle_id, favorite)
+    })
+    .map_err(error_to_string)?;
     shell::emit_library_changed(&app);
     Ok(bundle)
 }
@@ -367,8 +381,10 @@ fn toggle_bundle_hidden(
     bundle_id: String,
     hidden: bool,
 ) -> Result<TemplateBundle, String> {
-    let bundle = with_service(state, |service| service.toggle_bundle_hidden(&bundle_id, hidden))
-        .map_err(error_to_string)?;
+    let bundle = with_service(state, |service| {
+        service.toggle_bundle_hidden(&bundle_id, hidden)
+    })
+    .map_err(error_to_string)?;
     shell::emit_library_changed(&app);
     Ok(bundle)
 }
@@ -424,6 +440,7 @@ pub fn run() {
             render_step_prompt,
             copy_rendered_step_prompt,
             save_bundle_variant,
+            create_workflow_from_prompts,
             list_profiles,
             get_recent_rendered_history,
             update_user_bundle,

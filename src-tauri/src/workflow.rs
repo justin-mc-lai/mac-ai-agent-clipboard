@@ -8,15 +8,17 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::models::{
-    AppCapabilities, AppSettings, BundleKind, CopyRenderedStepOutcome, EditableStepInput,
-    RenderHistoryItem, RenderPreview, SaveBundleVariantInput, SaveProfileInput, TemplateBundle,
-    TemplateBundleDetail, TemplateProfile, TemplateSource, TemplateStep, TemplateVariable,
-    TemplateVariableOption, UpdateProfileInput, UpdateUserBundleInput, VariableKind,
-    WorkflowWorkspaceSnapshot,
+    AppCapabilities, AppSettings, BundleKind, CopyRenderedStepOutcome,
+    CreateWorkflowFromPromptsInput, EditableStepInput, RenderHistoryItem, RenderPreview,
+    SaveBundleVariantInput, SaveProfileInput, TemplateBundle, TemplateBundleDetail,
+    TemplateProfile, TemplateSource, TemplateStep, TemplateVariable, TemplateVariableOption,
+    UpdateProfileInput, UpdateUserBundleInput, VariableKind, WorkflowWorkspaceSnapshot,
 };
 
-const WORKFLOW_SEED_VERSION: &str = "v0.2.0";
+const WORKFLOW_SEED_VERSION: &str = "v0.2.1";
 const DEFAULT_PROFILE_ID: &str = "profile-default-starter";
+const DEFAULT_BUNDLE_SAVE_STATE: &str = "saved";
+const DEFAULT_STEP_SOURCE_MODE: &str = "inline";
 
 #[derive(Debug, Clone)]
 struct BundleSeed {
@@ -85,6 +87,7 @@ pub fn initialize(connection: &Connection) -> Result<()> {
           source_bundle_id TEXT,
           favorite INTEGER NOT NULL DEFAULT 0,
           is_hidden INTEGER NOT NULL DEFAULT 0,
+          save_state TEXT NOT NULL DEFAULT 'saved' CHECK (save_state IN ('draft', 'saved')),
           sort_order INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
@@ -105,6 +108,8 @@ pub fn initialize(connection: &Connection) -> Result<()> {
           branch_key TEXT,
           branch_label TEXT,
           next_steps_json TEXT NOT NULL DEFAULT '[]',
+          source_prompt_id TEXT,
+          prompt_source_mode TEXT NOT NULL DEFAULT 'inline' CHECK (prompt_source_mode IN ('inline', 'reference', 'snapshot')),
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
@@ -145,11 +150,17 @@ pub fn initialize(connection: &Connection) -> Result<()> {
           rendered_body TEXT NOT NULL,
           copied_at TEXT NOT NULL
         );
-
+        ",
+    )?;
+    ensure_workflow_schema(connection)?;
+    connection.execute_batch(
+        "
         CREATE INDEX IF NOT EXISTS idx_template_bundles_kind_order
           ON template_bundles(bundle_kind, sort_order, updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_template_steps_bundle_order
           ON template_steps(bundle_id, recommended_order, title);
+        CREATE INDEX IF NOT EXISTS idx_template_steps_source_prompt
+          ON template_steps(source_prompt_id);
         CREATE INDEX IF NOT EXISTS idx_template_variables_step_order
           ON template_variables(step_id, sort_order, variable_key);
         CREATE INDEX IF NOT EXISTS idx_rendered_history_copied_at
@@ -181,7 +192,10 @@ pub fn seed_defaults(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub fn load_snapshot(connection: &Connection, settings: AppSettings) -> Result<WorkflowWorkspaceSnapshot> {
+pub fn load_snapshot(
+    connection: &Connection,
+    settings: AppSettings,
+) -> Result<WorkflowWorkspaceSnapshot> {
     Ok(WorkflowWorkspaceSnapshot {
         bundles: list_bundles(connection, false)?,
         steps: list_steps(connection)?,
@@ -219,7 +233,8 @@ pub fn render_step_prompt(
         .unwrap_or_default();
 
     let submitted = normalize_render_inputs(&variables_value);
-    build_preview(&step.prompt_body, &variables, &profile_defaults, &submitted)
+    let prompt_body = resolve_step_prompt_body(connection, &step)?;
+    build_preview(&prompt_body, &variables, &profile_defaults, &submitted)
 }
 
 pub fn copy_rendered_step_prompt(
@@ -267,7 +282,8 @@ pub fn save_bundle_variant(
     connection: &Connection,
     input: SaveBundleVariantInput,
 ) -> Result<TemplateBundle> {
-    let source_bundle = get_bundle(connection, &input.bundle_id)?.ok_or_else(|| anyhow!("模板包不存在"))?;
+    let source_bundle =
+        get_bundle(connection, &input.bundle_id)?.ok_or_else(|| anyhow!("模板包不存在"))?;
     let steps = list_steps_by_bundle(connection, &source_bundle.id)?;
     let variables = list_variables_for_bundle(connection, &source_bundle.id)?;
     if steps.is_empty() {
@@ -284,9 +300,9 @@ pub fn save_bundle_variant(
         "
         INSERT INTO template_bundles (
           id, title, description, category_id, toolchain, tags_json, source, bundle_kind,
-          source_bundle_id, favorite, is_hidden, sort_order, created_at, updated_at
+          source_bundle_id, favorite, is_hidden, save_state, sort_order, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'user', 'user', ?7, 0, 0, ?8, ?9, ?9)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'user', 'user', ?7, 0, 0, ?8, ?9, ?10, ?10)
         ",
         params![
             new_bundle_id,
@@ -296,6 +312,7 @@ pub fn save_bundle_variant(
             source_bundle.toolchain,
             serde_json::to_string(&source_bundle.tags)?,
             source_bundle.id,
+            source_bundle.save_state,
             next_sort_order,
             now
         ],
@@ -325,9 +342,9 @@ pub fn save_bundle_variant(
             INSERT INTO template_steps (
               id, bundle_id, step_key, title, description, prompt_body, prompt_render_mode,
               trigger_type, copy_mode, recommended_order, parent_step_id, branch_key,
-              branch_label, next_steps_json, created_at, updated_at
+              branch_label, next_steps_json, source_prompt_id, prompt_source_mode, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)
             ",
             params![
                 new_step_id,
@@ -344,6 +361,8 @@ pub fn save_bundle_variant(
                 step.branch_key,
                 step.branch_label,
                 serde_json::to_string(&mapped_next)?,
+                step.source_prompt_id,
+                normalize_step_source_mode(Some(step.prompt_source_mode.as_str()))?,
                 now
             ],
         )?;
@@ -382,11 +401,116 @@ pub fn save_bundle_variant(
     get_bundle(connection, &new_bundle_id)?.ok_or_else(|| anyhow!("创建变体后读取失败"))
 }
 
+pub fn create_workflow_from_prompts(
+    connection: &Connection,
+    input: CreateWorkflowFromPromptsInput,
+) -> Result<TemplateBundleDetail> {
+    if input.prompt_ids.is_empty() {
+        return Err(anyhow!("至少选择一条分类提示词"));
+    }
+
+    let prompts = load_prompt_sources_in_order(connection, &input.prompt_ids)?;
+    if prompts.is_empty() {
+        return Err(anyhow!("未找到可用的分类提示词"));
+    }
+
+    let first_prompt = prompts
+        .first()
+        .ok_or_else(|| anyhow!("未找到可用的分类提示词"))?;
+    let bundle_id = format!("bundle-user-{}", Uuid::new_v4());
+    let now = now_string();
+    let save_state = normalize_bundle_save_state(input.save_state.as_deref())?;
+    let mut tags = dedupe_tags(&input.tags);
+    if save_state == "draft" && !tags.iter().any(|tag| tag == "draft") {
+        tags.push("draft".into());
+    }
+    let title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{} 工作流", first_prompt.title));
+    let description = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "从分类提示词快速生成".into());
+    let toolchain = input
+        .toolchain
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("prompt-workflow");
+    let next_sort_order = next_bundle_sort_order(connection)?;
+
+    connection.execute(
+        "
+        INSERT INTO template_bundles (
+          id, title, description, category_id, toolchain, tags_json, source, bundle_kind,
+          source_bundle_id, favorite, is_hidden, save_state, sort_order, created_at, updated_at
+        )
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'user', 'user', NULL, ?7, 0, ?8, ?9, ?10, ?10)
+        ",
+        params![
+            bundle_id,
+            title,
+            description,
+            first_prompt.category_id,
+            toolchain,
+            serde_json::to_string(&tags)?,
+            input.favorite as i64,
+            save_state,
+            next_sort_order,
+            now
+        ],
+    )?;
+
+    let step_ids = prompts
+        .iter()
+        .map(|_| format!("step-user-{}", Uuid::new_v4()))
+        .collect::<Vec<_>>();
+
+    for (index, prompt) in prompts.iter().enumerate() {
+        let next_steps = step_ids
+            .get(index + 1)
+            .map(|next_id| vec![next_id.clone()])
+            .unwrap_or_default();
+        connection.execute(
+            "
+            INSERT INTO template_steps (
+              id, bundle_id, step_key, title, description, prompt_body, prompt_render_mode,
+              trigger_type, copy_mode, recommended_order, parent_step_id, branch_key,
+              branch_label, next_steps_json, source_prompt_id, prompt_source_mode, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'markdown', 'chat', 'single', ?7, NULL, NULL, NULL, ?8, ?9, 'reference', ?10, ?10)
+            ",
+            params![
+                step_ids[index],
+                bundle_id,
+                format!("prompt-step-{}", index + 1),
+                prompt.title,
+                format!("引用分类提示词：{}", prompt.category_name),
+                prompt.body,
+                index as i64,
+                serde_json::to_string(&next_steps)?,
+                prompt.id,
+                now
+            ],
+        )?;
+    }
+
+    get_bundle_detail(connection, &bundle_id)
+}
+
 pub fn update_user_bundle(
     connection: &Connection,
     input: UpdateUserBundleInput,
 ) -> Result<TemplateBundle> {
-    let bundle = get_bundle(connection, &input.bundle_id)?.ok_or_else(|| anyhow!("模板包不存在"))?;
+    let bundle =
+        get_bundle(connection, &input.bundle_id)?.ok_or_else(|| anyhow!("模板包不存在"))?;
     if bundle.source != TemplateSource::User {
         return Err(anyhow!("只有用户变体支持编辑"));
     }
@@ -423,7 +547,10 @@ pub fn update_user_bundle(
         .map(|step| step.id)
         .collect::<Vec<_>>();
     for step_input in input.steps {
-        if !bundle_step_ids.iter().any(|step_id| step_id == &step_input.id) {
+        if !bundle_step_ids
+            .iter()
+            .any(|step_id| step_id == &step_input.id)
+        {
             return Err(anyhow!("步骤 {} 不属于当前模板包", step_input.id));
         }
         update_editable_step(connection, &step_input)?;
@@ -457,7 +584,10 @@ pub fn create_profile(connection: &Connection, input: SaveProfileInput) -> Resul
     get_profile(connection, &id)?.ok_or_else(|| anyhow!("创建 profile 后读取失败"))
 }
 
-pub fn update_profile(connection: &Connection, input: UpdateProfileInput) -> Result<TemplateProfile> {
+pub fn update_profile(
+    connection: &Connection,
+    input: UpdateProfileInput,
+) -> Result<TemplateProfile> {
     let title = input.title.trim();
     let scope = normalize_profile_scope(&input.scope)?;
     if title.is_empty() {
@@ -481,7 +611,11 @@ pub fn update_profile(connection: &Connection, input: UpdateProfileInput) -> Res
     get_profile(connection, &input.id)?.ok_or_else(|| anyhow!("更新 profile 后读取失败"))
 }
 
-pub fn toggle_bundle_favorite(connection: &Connection, bundle_id: &str, favorite: bool) -> Result<TemplateBundle> {
+pub fn toggle_bundle_favorite(
+    connection: &Connection,
+    bundle_id: &str,
+    favorite: bool,
+) -> Result<TemplateBundle> {
     connection.execute(
         "UPDATE template_bundles SET favorite = ?1, updated_at = ?2 WHERE id = ?3",
         params![favorite as i64, now_string(), bundle_id],
@@ -489,7 +623,11 @@ pub fn toggle_bundle_favorite(connection: &Connection, bundle_id: &str, favorite
     get_bundle(connection, bundle_id)?.ok_or_else(|| anyhow!("更新收藏失败"))
 }
 
-pub fn toggle_bundle_hidden(connection: &Connection, bundle_id: &str, hidden: bool) -> Result<TemplateBundle> {
+pub fn toggle_bundle_hidden(
+    connection: &Connection,
+    bundle_id: &str,
+    hidden: bool,
+) -> Result<TemplateBundle> {
     connection.execute(
         "UPDATE template_bundles SET is_hidden = ?1, updated_at = ?2 WHERE id = ?3",
         params![hidden as i64, now_string(), bundle_id],
@@ -502,9 +640,9 @@ fn upsert_bundle_seed(connection: &Connection, seed: &BundleSeed, now: &str) -> 
         "
         INSERT INTO template_bundles (
           id, title, description, category_id, toolchain, tags_json, source, bundle_kind,
-          source_bundle_id, favorite, is_hidden, sort_order, created_at, updated_at
+          source_bundle_id, favorite, is_hidden, save_state, sort_order, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'built_in', ?7, NULL, 0, 0, ?8, ?9, ?9)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'built_in', ?7, NULL, 0, 0, 'saved', ?8, ?9, ?9)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           description = excluded.description,
@@ -529,16 +667,20 @@ fn upsert_bundle_seed(connection: &Connection, seed: &BundleSeed, now: &str) -> 
         ],
     )?;
 
-    let active_step_ids = seed.steps.iter().map(|step| step.id.clone()).collect::<Vec<_>>();
+    let active_step_ids = seed
+        .steps
+        .iter()
+        .map(|step| step.id.clone())
+        .collect::<Vec<_>>();
     for step in &seed.steps {
         connection.execute(
             "
             INSERT INTO template_steps (
               id, bundle_id, step_key, title, description, prompt_body, prompt_render_mode,
               trigger_type, copy_mode, recommended_order, parent_step_id, branch_key,
-              branch_label, next_steps_json, created_at, updated_at
+              branch_label, next_steps_json, source_prompt_id, prompt_source_mode, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, 'inline', ?15, ?15)
             ON CONFLICT(id) DO UPDATE SET
               bundle_id = excluded.bundle_id,
               step_key = excluded.step_key,
@@ -553,6 +695,8 @@ fn upsert_bundle_seed(connection: &Connection, seed: &BundleSeed, now: &str) -> 
               branch_key = excluded.branch_key,
               branch_label = excluded.branch_label,
               next_steps_json = excluded.next_steps_json,
+              source_prompt_id = excluded.source_prompt_id,
+              prompt_source_mode = excluded.prompt_source_mode,
               updated_at = excluded.updated_at
             ",
             params![
@@ -636,9 +780,9 @@ fn seed_default_profile(connection: &Connection) -> Result<()> {
             json!({
                 "repo_path": "",
                 "branch_name": "main",
-                "version": "v0.2.0",
+                "version": "v0.2.1",
                 "service_name": "app",
-                "docs_root": "docs/beacon/v0.2.0"
+                "docs_root": "docs/beacon/v0.2.1"
             })
             .to_string(),
             now_string()
@@ -656,8 +800,12 @@ fn has_built_in_bundles(connection: &Connection) -> Result<bool> {
     Ok(count > 0)
 }
 
-fn prune_stale_built_in_bundles(connection: &Connection, active_bundle_ids: &[String]) -> Result<()> {
-    let mut statement = connection.prepare("SELECT id FROM template_bundles WHERE source = 'built_in'")?;
+fn prune_stale_built_in_bundles(
+    connection: &Connection,
+    active_bundle_ids: &[String],
+) -> Result<()> {
+    let mut statement =
+        connection.prepare("SELECT id FROM template_bundles WHERE source = 'built_in'")?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     let existing = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     for bundle_id in existing {
@@ -669,7 +817,11 @@ fn prune_stale_built_in_bundles(connection: &Connection, active_bundle_ids: &[St
     Ok(())
 }
 
-fn prune_stale_bundle_steps(connection: &Connection, bundle_id: &str, active_step_ids: &[String]) -> Result<()> {
+fn prune_stale_bundle_steps(
+    connection: &Connection,
+    bundle_id: &str,
+    active_step_ids: &[String],
+) -> Result<()> {
     let mut statement = connection.prepare("SELECT id FROM template_steps WHERE bundle_id = ?1")?;
     let rows = statement.query_map(params![bundle_id], |row| row.get::<_, String>(0))?;
     let existing = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -677,21 +829,32 @@ fn prune_stale_bundle_steps(connection: &Connection, bundle_id: &str, active_ste
         if active_step_ids.iter().any(|id| id == &step_id) {
             continue;
         }
-        connection.execute("DELETE FROM template_variables WHERE step_id = ?1", params![step_id])?;
+        connection.execute(
+            "DELETE FROM template_variables WHERE step_id = ?1",
+            params![step_id],
+        )?;
         connection.execute("DELETE FROM template_steps WHERE id = ?1", params![step_id])?;
     }
     Ok(())
 }
 
-fn prune_stale_step_variables(connection: &Connection, step_id: &str, active_variable_ids: &[String]) -> Result<()> {
-    let mut statement = connection.prepare("SELECT id FROM template_variables WHERE step_id = ?1")?;
+fn prune_stale_step_variables(
+    connection: &Connection,
+    step_id: &str,
+    active_variable_ids: &[String],
+) -> Result<()> {
+    let mut statement =
+        connection.prepare("SELECT id FROM template_variables WHERE step_id = ?1")?;
     let rows = statement.query_map(params![step_id], |row| row.get::<_, String>(0))?;
     let existing = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     for variable_id in existing {
         if active_variable_ids.iter().any(|id| id == &variable_id) {
             continue;
         }
-        connection.execute("DELETE FROM template_variables WHERE id = ?1", params![variable_id])?;
+        connection.execute(
+            "DELETE FROM template_variables WHERE id = ?1",
+            params![variable_id],
+        )?;
     }
     Ok(())
 }
@@ -702,12 +865,27 @@ fn delete_bundle_tree(connection: &Connection, bundle_id: &str) -> Result<()> {
         .map(|step| step.id)
         .collect::<Vec<_>>();
     for step_id in step_ids {
-        connection.execute("DELETE FROM template_variables WHERE step_id = ?1", params![step_id])?;
-        connection.execute("DELETE FROM rendered_history WHERE step_id = ?1", params![step_id])?;
+        connection.execute(
+            "DELETE FROM template_variables WHERE step_id = ?1",
+            params![step_id],
+        )?;
+        connection.execute(
+            "DELETE FROM rendered_history WHERE step_id = ?1",
+            params![step_id],
+        )?;
     }
-    connection.execute("DELETE FROM template_steps WHERE bundle_id = ?1", params![bundle_id])?;
-    connection.execute("DELETE FROM rendered_history WHERE bundle_id = ?1", params![bundle_id])?;
-    connection.execute("DELETE FROM template_bundles WHERE id = ?1", params![bundle_id])?;
+    connection.execute(
+        "DELETE FROM template_steps WHERE bundle_id = ?1",
+        params![bundle_id],
+    )?;
+    connection.execute(
+        "DELETE FROM rendered_history WHERE bundle_id = ?1",
+        params![bundle_id],
+    )?;
+    connection.execute(
+        "DELETE FROM template_bundles WHERE id = ?1",
+        params![bundle_id],
+    )?;
     Ok(())
 }
 
@@ -716,7 +894,7 @@ pub fn list_bundles(connection: &Connection, include_hidden: bool) -> Result<Vec
         "
         SELECT
           b.id, b.title, b.description, b.category_id, b.toolchain, b.tags_json, b.source,
-          b.bundle_kind, b.source_bundle_id, b.favorite, b.is_hidden, b.sort_order,
+          b.bundle_kind, b.source_bundle_id, b.favorite, b.is_hidden, b.save_state, b.sort_order,
           COALESCE(COUNT(DISTINCT s.id), 0) AS step_count,
           COALESCE(COUNT(v.id), 0) AS variable_count,
           b.created_at, b.updated_at
@@ -730,7 +908,7 @@ pub fn list_bundles(connection: &Connection, include_hidden: bool) -> Result<Vec
         "
         SELECT
           b.id, b.title, b.description, b.category_id, b.toolchain, b.tags_json, b.source,
-          b.bundle_kind, b.source_bundle_id, b.favorite, b.is_hidden, b.sort_order,
+          b.bundle_kind, b.source_bundle_id, b.favorite, b.is_hidden, b.save_state, b.sort_order,
           COALESCE(COUNT(DISTINCT s.id), 0) AS step_count,
           COALESCE(COUNT(v.id), 0) AS variable_count,
           b.created_at, b.updated_at
@@ -744,7 +922,8 @@ pub fn list_bundles(connection: &Connection, include_hidden: bool) -> Result<Vec
     };
     let mut statement = connection.prepare(sql)?;
     let rows = statement.query_map([], bundle_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 fn list_steps(connection: &Connection) -> Result<Vec<TemplateStep>> {
@@ -754,6 +933,7 @@ fn list_steps(connection: &Connection) -> Result<Vec<TemplateStep>> {
           s.id, s.bundle_id, s.step_key, s.title, s.description, s.prompt_body,
           s.prompt_render_mode, s.trigger_type, s.copy_mode, s.recommended_order,
           s.parent_step_id, s.branch_key, s.branch_label, s.next_steps_json,
+          s.source_prompt_id, s.prompt_source_mode,
           s.created_at, s.updated_at
         FROM template_steps s
         JOIN template_bundles b ON b.id = s.bundle_id
@@ -762,7 +942,8 @@ fn list_steps(connection: &Connection) -> Result<Vec<TemplateStep>> {
         ",
     )?;
     let rows = statement.query_map([], step_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 pub fn list_steps_by_bundle(connection: &Connection, bundle_id: &str) -> Result<Vec<TemplateStep>> {
@@ -771,14 +952,15 @@ pub fn list_steps_by_bundle(connection: &Connection, bundle_id: &str) -> Result<
         SELECT
           id, bundle_id, step_key, title, description, prompt_body, prompt_render_mode,
           trigger_type, copy_mode, recommended_order, parent_step_id, branch_key, branch_label,
-          next_steps_json, created_at, updated_at
+          next_steps_json, source_prompt_id, prompt_source_mode, created_at, updated_at
         FROM template_steps
         WHERE bundle_id = ?1
         ORDER BY recommended_order ASC, title COLLATE NOCASE ASC
         ",
     )?;
     let rows = statement.query_map(params![bundle_id], step_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 fn list_variables(connection: &Connection) -> Result<Vec<TemplateVariable>> {
@@ -796,10 +978,14 @@ fn list_variables(connection: &Connection) -> Result<Vec<TemplateVariable>> {
         ",
     )?;
     let rows = statement.query_map([], variable_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
-fn list_variables_for_bundle(connection: &Connection, bundle_id: &str) -> Result<Vec<TemplateVariable>> {
+fn list_variables_for_bundle(
+    connection: &Connection,
+    bundle_id: &str,
+) -> Result<Vec<TemplateVariable>> {
     let mut statement = connection.prepare(
         "
         SELECT
@@ -813,10 +999,14 @@ fn list_variables_for_bundle(connection: &Connection, bundle_id: &str) -> Result
         ",
     )?;
     let rows = statement.query_map(params![bundle_id], variable_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
-pub fn list_variables_by_step(connection: &Connection, step_id: &str) -> Result<Vec<TemplateVariable>> {
+pub fn list_variables_by_step(
+    connection: &Connection,
+    step_id: &str,
+) -> Result<Vec<TemplateVariable>> {
     let mut statement = connection.prepare(
         "
         SELECT id, step_id, variable_key, label, kind, required, default_value, options_json,
@@ -827,7 +1017,8 @@ pub fn list_variables_by_step(connection: &Connection, step_id: &str) -> Result<
         ",
     )?;
     let rows = statement.query_map(params![step_id], variable_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 pub fn list_profiles(connection: &Connection) -> Result<Vec<TemplateProfile>> {
@@ -839,7 +1030,8 @@ pub fn list_profiles(connection: &Connection) -> Result<Vec<TemplateProfile>> {
         ",
     )?;
     let rows = statement.query_map([], profile_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 pub fn get_recent_rendered_history(connection: &Connection) -> Result<Vec<RenderHistoryItem>> {
@@ -857,7 +1049,8 @@ pub fn get_recent_rendered_history(connection: &Connection) -> Result<Vec<Render
         ",
     )?;
     let rows = statement.query_map([], render_history_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 fn get_bundle(connection: &Connection, bundle_id: &str) -> Result<Option<TemplateBundle>> {
@@ -866,7 +1059,7 @@ fn get_bundle(connection: &Connection, bundle_id: &str) -> Result<Option<Templat
             "
             SELECT
               b.id, b.title, b.description, b.category_id, b.toolchain, b.tags_json, b.source,
-              b.bundle_kind, b.source_bundle_id, b.favorite, b.is_hidden, b.sort_order,
+              b.bundle_kind, b.source_bundle_id, b.favorite, b.is_hidden, b.save_state, b.sort_order,
               COALESCE(COUNT(DISTINCT s.id), 0) AS step_count,
               COALESCE(COUNT(v.id), 0) AS variable_count,
               b.created_at, b.updated_at
@@ -889,7 +1082,7 @@ fn get_step(connection: &Connection, step_id: &str) -> Result<Option<TemplateSte
             "
             SELECT id, bundle_id, step_key, title, description, prompt_body, prompt_render_mode,
                    trigger_type, copy_mode, recommended_order, parent_step_id, branch_key,
-                   branch_label, next_steps_json, created_at, updated_at
+                   branch_label, next_steps_json, source_prompt_id, prompt_source_mode, created_at, updated_at
             FROM template_steps
             WHERE id = ?1
             LIMIT 1
@@ -917,10 +1110,136 @@ fn get_profile(connection: &Connection, profile_id: &str) -> Result<Option<Templ
         .map_err(Into::into)
 }
 
-fn load_profile_defaults(connection: &Connection, profile_id: &str) -> Result<BTreeMap<String, String>> {
+fn load_profile_defaults(
+    connection: &Connection,
+    profile_id: &str,
+) -> Result<BTreeMap<String, String>> {
     Ok(get_profile(connection, profile_id)?
         .ok_or_else(|| anyhow!("Profile 不存在"))?
         .defaults)
+}
+
+#[derive(Debug, Clone)]
+struct PromptSourceRow {
+    id: String,
+    title: String,
+    body: String,
+    category_id: String,
+    category_name: String,
+}
+
+fn ensure_workflow_schema(connection: &Connection) -> Result<()> {
+    ensure_column(
+        connection,
+        "template_bundles",
+        "save_state",
+        "TEXT NOT NULL DEFAULT 'saved'",
+    )?;
+    ensure_column(connection, "template_steps", "source_prompt_id", "TEXT")?;
+    ensure_column(
+        connection,
+        "template_steps",
+        "prompt_source_mode",
+        "TEXT NOT NULL DEFAULT 'inline'",
+    )?;
+    Ok(())
+}
+
+fn ensure_column(
+    connection: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<()> {
+    if table_has_column(connection, table, column)? {
+        return Ok(());
+    }
+    connection.execute(
+        &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+        [],
+    )?;
+    Ok(())
+}
+
+fn table_has_column(connection: &Connection, table: &str, column: &str) -> Result<bool> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut statement = connection.prepare(&pragma)?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+    let columns = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(columns.iter().any(|existing| existing == column))
+}
+
+fn normalize_bundle_save_state(value: Option<&str>) -> Result<&'static str> {
+    match value.unwrap_or(DEFAULT_BUNDLE_SAVE_STATE).trim() {
+        "" | "saved" => Ok("saved"),
+        "draft" => Ok("draft"),
+        other => Err(anyhow!("不支持的工作流保存状态：{other}")),
+    }
+}
+
+fn normalize_step_source_mode(value: Option<&str>) -> Result<&'static str> {
+    match value.unwrap_or(DEFAULT_STEP_SOURCE_MODE).trim() {
+        "" | "inline" => Ok("inline"),
+        "reference" => Ok("reference"),
+        "snapshot" => Ok("snapshot"),
+        other => Err(anyhow!("不支持的步骤来源模式：{other}")),
+    }
+}
+
+fn load_prompt_sources_in_order(
+    connection: &Connection,
+    prompt_ids: &[String],
+) -> Result<Vec<PromptSourceRow>> {
+    let mut prompts: Vec<PromptSourceRow> = Vec::new();
+    for prompt_id in prompt_ids {
+        if prompts.iter().any(|prompt| prompt.id == *prompt_id) {
+            continue;
+        }
+        let prompt = connection
+            .query_row(
+                "
+                SELECT p.id, p.title, p.body, p.category_id, c.name
+                FROM prompts p
+                JOIN categories c ON c.id = p.category_id
+                WHERE p.id = ?1 AND p.is_hidden = 0
+                LIMIT 1
+                ",
+                params![prompt_id],
+                |row| {
+                    Ok(PromptSourceRow {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        body: row.get(2)?,
+                        category_id: row.get(3)?,
+                        category_name: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        let Some(prompt) = prompt else {
+            return Err(anyhow!("提示词不存在或已隐藏：{prompt_id}"));
+        };
+        prompts.push(prompt);
+    }
+    Ok(prompts)
+}
+
+fn resolve_step_prompt_body(connection: &Connection, step: &TemplateStep) -> Result<String> {
+    if step.prompt_source_mode == "reference" {
+        if let Some(source_prompt_id) = step.source_prompt_id.as_deref() {
+            let body = connection
+                .query_row(
+                    "SELECT body FROM prompts WHERE id = ?1 LIMIT 1",
+                    params![source_prompt_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if let Some(body) = body {
+                return Ok(body);
+            }
+        }
+    }
+    Ok(step.prompt_body.clone())
 }
 
 fn insert_render_history(
@@ -972,17 +1291,45 @@ fn update_editable_step(connection: &Connection, input: &EditableStepInput) -> R
     let prompt_body = normalize_multiline(&input.prompt_body);
     let trigger_type = input.trigger_type.trim();
     let copy_mode = input.copy_mode.trim();
-    if title.is_empty() || prompt_body.is_empty() || trigger_type.is_empty() || copy_mode.is_empty() {
+    if title.is_empty() || prompt_body.is_empty() || trigger_type.is_empty() || copy_mode.is_empty()
+    {
         return Err(anyhow!("步骤标题、正文、触发类型和复制模式不能为空"));
     }
+    let recommended_order = input.recommended_order.unwrap_or_else(|| {
+        connection
+            .query_row(
+                "SELECT COALESCE(recommended_order, 0) FROM template_steps WHERE id = ?1",
+                params![input.id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+    });
+    let prompt_source_mode = normalize_step_source_mode(input.prompt_source_mode.as_deref())?;
     connection.execute(
         "
         UPDATE template_steps
         SET title = ?1, description = ?2, prompt_body = ?3, trigger_type = ?4,
-            copy_mode = ?5, updated_at = ?6
-        WHERE id = ?7
+            copy_mode = ?5, recommended_order = ?6, parent_step_id = ?7, branch_key = ?8,
+            branch_label = ?9, next_steps_json = ?10, source_prompt_id = ?11,
+            prompt_source_mode = ?12, updated_at = ?13
+        WHERE id = ?14
         ",
-        params![title, description, prompt_body, trigger_type, copy_mode, now_string(), input.id],
+        params![
+            title,
+            description,
+            prompt_body,
+            trigger_type,
+            copy_mode,
+            recommended_order,
+            input.parent_step_id,
+            input.branch_key,
+            input.branch_label,
+            serde_json::to_string(&input.next_steps)?,
+            input.source_prompt_id,
+            prompt_source_mode,
+            now_string(),
+            input.id
+        ],
     )?;
     Ok(())
 }
@@ -1001,7 +1348,13 @@ fn build_preview(
 
     for variable in variables {
         let placeholder = format!("{{{{{}}}}}", variable.variable_key);
-        let resolved = resolve_variable_value(variable, profile_defaults, submitted, &mut warnings, &mut invalid_inputs);
+        let resolved = resolve_variable_value(
+            variable,
+            profile_defaults,
+            submitted,
+            &mut warnings,
+            &mut invalid_inputs,
+        );
         match resolved {
             Some(value) if !value.trim().is_empty() => {
                 rendered = rendered.replace(&placeholder, &value);
@@ -1022,7 +1375,10 @@ fn build_preview(
     }
 
     for placeholder_key in extract_placeholders(prompt_body) {
-        if variables.iter().any(|variable| variable.variable_key == placeholder_key) {
+        if variables
+            .iter()
+            .any(|variable| variable.variable_key == placeholder_key)
+        {
             continue;
         }
         warnings.push(format!("发现未建模占位符：{{{{{placeholder_key}}}}}"));
@@ -1215,11 +1571,12 @@ fn bundle_from_row(row: &Row<'_>) -> rusqlite::Result<TemplateBundle> {
         source_bundle_id: row.get(8)?,
         favorite: row.get::<_, i64>(9)? == 1,
         is_hidden: row.get::<_, i64>(10)? == 1,
-        sort_order: row.get(11)?,
-        step_count: row.get(12)?,
-        variable_count: row.get(13)?,
-        created_at: row.get(14)?,
-        updated_at: row.get(15)?,
+        save_state: row.get(11)?,
+        sort_order: row.get(12)?,
+        step_count: row.get(13)?,
+        variable_count: row.get(14)?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
     })
 }
 
@@ -1240,8 +1597,10 @@ fn step_from_row(row: &Row<'_>) -> rusqlite::Result<TemplateStep> {
         branch_key: row.get(11)?,
         branch_label: row.get(12)?,
         next_steps: serde_json::from_str(&next_steps_json).unwrap_or_default(),
-        created_at: row.get(14)?,
-        updated_at: row.get(15)?,
+        source_prompt_id: row.get(14)?,
+        prompt_source_mode: row.get(15)?,
+        created_at: row.get(16)?,
+        updated_at: row.get(17)?,
     })
 }
 
@@ -1316,7 +1675,10 @@ fn extract_placeholders(body: &str) -> Vec<String> {
 }
 
 fn normalize_multiline(raw: &str) -> String {
-    raw.replace("\r\n", "\n").replace('\r', "\n").trim().to_string()
+    raw.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string()
 }
 
 fn write_clipboard_text(value: &str) -> Result<()> {
@@ -1489,8 +1851,8 @@ Do:
                     vec![
                         var("var-feature-preflight-feature-name", "feature_name", "Feature name", VariableKind::Text, true, "", "Name the feature or outcome you are delivering.", "workflow bundles", 0),
                         var("var-feature-preflight-repo-path", "repo_path", "Repo path", VariableKind::Path, true, "", "Absolute or relative repo path.", "/Users/me/project", 1),
-                        var("var-feature-preflight-docs-root", "docs_root", "Docs root", VariableKind::Path, false, "docs/beacon/v0.2.0", "Documentation root used for source-of-truth materials.", "docs/beacon/v0.2.0", 2),
-                        var("var-feature-preflight-prd-path", "prd_path", "PRD path", VariableKind::Path, true, "", "Primary PRD or spec file.", "docs/beacon/v0.2.0/prd/vibecode-ai-clipboard.md", 3),
+                        var("var-feature-preflight-docs-root", "docs_root", "Docs root", VariableKind::Path, false, "docs/beacon/v0.2.1", "Documentation root used for source-of-truth materials.", "docs/beacon/v0.2.1", 2),
+                        var("var-feature-preflight-prd-path", "prd_path", "PRD path", VariableKind::Path, true, "", "Primary PRD or spec file.", "docs/beacon/v0.2.1/prd/vibecode-ai-clipboard.md", 3),
                         var("var-feature-preflight-branch-name", "branch_name", "Branch name", VariableKind::Text, true, "main", "Current implementation branch.", "feature/workflow-bundles", 4),
                         var("var-feature-preflight-service-name", "service_name", "Service name", VariableKind::Text, false, "app", "Optional service/module focus.", "clipboard-app", 5),
                     ],
@@ -1524,7 +1886,7 @@ Keep the plan compact and execution-ready."#,
                     vec![
                         var("var-feature-plan-feature-name", "feature_name", "Feature name", VariableKind::Text, true, "", "Name the feature or outcome.", "workflow bundles", 0),
                         var("var-feature-plan-repo-path", "repo_path", "Repo path", VariableKind::Path, true, "", "Repo containing the implementation.", "/Users/me/project", 1),
-                        var("var-feature-plan-prd-path", "prd_path", "PRD path", VariableKind::Path, true, "", "Spec or PRD file.", "docs/beacon/v0.2.0/prd/vibecode-ai-clipboard.md", 2),
+                        var("var-feature-plan-prd-path", "prd_path", "PRD path", VariableKind::Path, true, "", "Spec or PRD file.", "docs/beacon/v0.2.1/prd/vibecode-ai-clipboard.md", 2),
                         var("var-feature-plan-branch-name", "branch_name", "Branch name", VariableKind::Text, true, "main", "Working branch.", "feature/workflow-bundles", 3),
                         var("var-feature-plan-acceptance-focus", "acceptance_focus", "Acceptance focus", VariableKind::Textarea, false, "core flow, regressions, build", "Extra acceptance reminders.", "rendered preview must match copied output", 4),
                     ],
@@ -1556,7 +1918,7 @@ At the end, summarize changed files and remaining risks."#,
                         var("var-feature-implement-repo-path", "repo_path", "Repo path", VariableKind::Path, true, "", "Repo containing the implementation.", "/Users/me/project", 1),
                         var("var-feature-implement-branch-name", "branch_name", "Branch name", VariableKind::Text, true, "main", "Working branch.", "feature/workflow-bundles", 2),
                         var("var-feature-implement-service-name", "service_name", "Service name", VariableKind::Text, false, "app", "Primary service/module being changed.", "clipboard-app", 3),
-                        var("var-feature-implement-prd-path", "prd_path", "PRD path", VariableKind::Path, true, "", "Spec or PRD file.", "docs/beacon/v0.2.0/prd/vibecode-ai-clipboard.md", 4),
+                        var("var-feature-implement-prd-path", "prd_path", "PRD path", VariableKind::Path, true, "", "Spec or PRD file.", "docs/beacon/v0.2.1/prd/vibecode-ai-clipboard.md", 4),
                         enum_var("var-feature-implement-include-tests", "include_tests", "Include tests", true, "true", vec![option("true", "true"), option("false", "false")], "Whether the workflow should explicitly require test updates before risky edits.", "true", 5),
                     ],
                 ),
@@ -1648,7 +2010,7 @@ Keep the final summary brief and evidence-first."#,
                         var("var-feature-close-feature-name", "feature_name", "Feature name", VariableKind::Text, true, "", "Feature or outcome being closed.", "workflow bundles", 0),
                         var("var-feature-close-repo-path", "repo_path", "Repo path", VariableKind::Path, true, "", "Repo for the final summary.", "/Users/me/project", 1),
                         var("var-feature-close-branch-name", "branch_name", "Branch name", VariableKind::Text, true, "main", "Branch to mention in handoff.", "feature/workflow-bundles", 2),
-                        var("var-feature-close-version", "version", "Version", VariableKind::Text, false, "v0.2.0", "Release or milestone identifier.", "v0.2.0", 3),
+                        var("var-feature-close-version", "version", "Version", VariableKind::Text, false, "v0.2.1", "Release or milestone identifier.", "v0.2.1", 3),
                     ],
                 ),
             ],
@@ -2172,7 +2534,7 @@ Goal: prepare research, PRD, user story, and test cases before implementation."#
                     vec!["step-example-beacon-handoff"],
                     vec![
                         var("var-example-beacon-feature", "feature_name", "Feature name", VariableKind::Text, true, "", "Feature or project being framed.", "workflow bundles", 0),
-                        var("var-example-beacon-docs", "docs_root", "Docs root", VariableKind::Path, false, "docs/beacon/v0.2.0", "Beacon docs root.", "docs/beacon/v0.2.0", 1),
+                        var("var-example-beacon-docs", "docs_root", "Docs root", VariableKind::Path, false, "docs/beacon/v0.2.1", "Beacon docs root.", "docs/beacon/v0.2.1", 1),
                         var("var-example-beacon-repo", "repo_path", "Repo path", VariableKind::Path, true, "", "Workspace path.", "/Users/me/project", 2),
                         var("var-example-beacon-version", "version", "Version", VariableKind::Text, false, "v0.2.0", "Version or milestone identifier.", "v0.2.0", 3),
                     ],
@@ -2198,7 +2560,7 @@ Ask the executor to implement strictly from Beacon materials, then verify with b
                     vec![],
                     vec![
                         var("var-example-beacon-handoff-feature", "feature_name", "Feature name", VariableKind::Text, true, "", "Feature or project being handed off.", "workflow bundles", 0),
-                        var("var-example-beacon-handoff-docs", "docs_root", "Docs root", VariableKind::Path, false, "docs/beacon/v0.2.0", "Beacon docs root.", "docs/beacon/v0.2.0", 1),
+                        var("var-example-beacon-handoff-docs", "docs_root", "Docs root", VariableKind::Path, false, "docs/beacon/v0.2.1", "Beacon docs root.", "docs/beacon/v0.2.1", 1),
                         var("var-example-beacon-handoff-repo", "repo_path", "Repo path", VariableKind::Path, true, "", "Workspace path.", "/Users/me/project", 2),
                         var("var-example-beacon-handoff-branch", "branch_name", "Branch name", VariableKind::Text, false, "main", "Preferred implementation branch.", "feature/workflow-bundles", 3),
                     ],
@@ -2329,17 +2691,92 @@ Return the exact local validation chain, evidence to collect, and rollback notes
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::Connection;
+    use rusqlite::{params, Connection};
 
     use super::{
-        copy_rendered_step_prompt, initialize, load_snapshot, render_step_prompt, save_bundle_variant,
-        seed_defaults,
+        copy_rendered_step_prompt, create_workflow_from_prompts, initialize, load_snapshot,
+        render_step_prompt, save_bundle_variant, seed_defaults,
     };
-    use crate::models::{AppSettings, SaveBundleVariantInput};
+    use crate::models::{AppSettings, CreateWorkflowFromPromptsInput, SaveBundleVariantInput};
 
     fn seeded_connection() -> Connection {
         let connection = Connection::open_in_memory().expect("in-memory sqlite");
         initialize(&connection).expect("initialize workflow tables");
+        connection
+            .execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS categories (
+                  id TEXT PRIMARY KEY,
+                  slug TEXT NOT NULL UNIQUE,
+                  name TEXT NOT NULL,
+                  sort_order INTEGER NOT NULL DEFAULT 0,
+                  source TEXT NOT NULL DEFAULT 'user',
+                  is_deletable INTEGER NOT NULL DEFAULT 1,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS prompts (
+                  id TEXT PRIMARY KEY,
+                  title TEXT NOT NULL,
+                  body TEXT NOT NULL,
+                  body_normalized TEXT NOT NULL,
+                  content_hash TEXT NOT NULL,
+                  category_id TEXT NOT NULL,
+                  tags_json TEXT NOT NULL DEFAULT '[]',
+                  favorite INTEGER NOT NULL DEFAULT 0,
+                  source TEXT NOT NULL DEFAULT 'built_in',
+                  source_prompt_id TEXT,
+                  is_hidden INTEGER NOT NULL DEFAULT 0,
+                  usage_count INTEGER NOT NULL DEFAULT 0,
+                  duplicate_hits INTEGER NOT NULL DEFAULT 0,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  last_copied_at TEXT
+                );
+                ",
+            )
+            .expect("initialize prompt tables");
+        connection
+            .execute(
+                "INSERT INTO categories (id, slug, name, sort_order, source, is_deletable, created_at, updated_at) VALUES (?1, ?2, ?3, 0, 'system', 0, ?4, ?4)",
+                params!["cat-system-summary", "summary", "总结提炼", "2026-03-16T00:00:00Z"],
+            )
+            .expect("seed summary category");
+        connection
+            .execute(
+                "INSERT INTO categories (id, slug, name, sort_order, source, is_deletable, created_at, updated_at) VALUES (?1, ?2, ?3, 1, 'system', 0, ?4, ?4)",
+                params!["cat-system-code", "code", "代码", "2026-03-16T00:00:00Z"],
+            )
+            .expect("seed code category");
+        connection
+            .execute(
+                "INSERT INTO prompts (id, title, body, body_normalized, content_hash, category_id, tags_json, favorite, source, is_hidden, usage_count, duplicate_hits, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 0, 'built_in', 0, 0, 0, ?7, ?7)",
+                params![
+                    "builtin-summary-dense",
+                    "长文本总结",
+                    "请阅读 {{artifact_name}}，输出摘要。",
+                    "请阅读 {{artifact_name}}，输出摘要。",
+                    "hash-summary",
+                    "cat-system-summary",
+                    "2026-03-16T00:00:00Z"
+                ],
+            )
+            .expect("seed summary prompt");
+        connection
+            .execute(
+                "INSERT INTO prompts (id, title, body, body_normalized, content_hash, category_id, tags_json, favorite, source, is_hidden, usage_count, duplicate_hits, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 0, 'built_in', 0, 0, 0, ?7, ?7)",
+                params![
+                    "builtin-code-review",
+                    "代码审查清单",
+                    "请审查下面的代码。",
+                    "请审查下面的代码。",
+                    "hash-code-review",
+                    "cat-system-code",
+                    "2026-03-16T00:00:00Z"
+                ],
+            )
+            .expect("seed code review prompt");
         seed_defaults(&connection).expect("seed defaults");
         connection
     }
@@ -2356,7 +2793,10 @@ mod tests {
             .bundles
             .iter()
             .any(|bundle| bundle.title == "Beacon Example Pack"));
-        assert!(snapshot.steps.iter().any(|step| step.branch_label.is_some()));
+        assert!(snapshot
+            .steps
+            .iter()
+            .any(|step| step.branch_label.is_some()));
     }
 
     #[test]
@@ -2402,12 +2842,15 @@ mod tests {
                 "feature_name": "Workflow bundles",
                 "repo_path": "/tmp/demo",
                 "branch_name": "feature/workflow",
-                "version": "v0.2.0"
+                "version": "v0.2.1"
             }),
             Some("profile-default-starter"),
         )
         .expect("copy outcome");
-        assert_eq!(outcome.history_item.step_id.as_deref(), Some("step-feature-close"));
+        assert_eq!(
+            outcome.history_item.step_id.as_deref(),
+            Some("step-feature-close")
+        );
         assert!(outcome.clipboard_text.contains("Workflow bundles"));
     }
 
@@ -2424,5 +2867,181 @@ mod tests {
         .expect("variant");
         assert_eq!(variant.title, "Feature Delivery Custom");
         assert_eq!(variant.source.as_db_value(), "user");
+    }
+
+    #[test]
+    fn create_workflow_from_prompts_should_reference_selected_prompts_in_order() {
+        let connection = seeded_connection();
+        let detail = create_workflow_from_prompts(
+            &connection,
+            CreateWorkflowFromPromptsInput {
+                prompt_ids: vec!["builtin-summary-dense".into(), "builtin-code-review".into()],
+                title: Some("代码回顾闭环".into()),
+                description: None,
+                toolchain: None,
+                tags: vec!["editor".into()],
+                favorite: true,
+                save_state: Some("draft".into()),
+            },
+        )
+        .expect("workflow detail");
+
+        assert_eq!(detail.bundle.title, "代码回顾闭环");
+        assert_eq!(detail.bundle.save_state, "draft");
+        assert!(detail.bundle.favorite);
+        assert!(detail.bundle.tags.iter().any(|tag| tag == "draft"));
+        assert_eq!(detail.steps.len(), 2);
+        assert_eq!(detail.steps[0].title, "长文本总结");
+        assert_eq!(detail.steps[1].title, "代码审查清单");
+        assert_eq!(detail.steps[0].next_steps, vec![detail.steps[1].id.clone()]);
+        assert_eq!(
+            detail.steps[0].source_prompt_id.as_deref(),
+            Some("builtin-summary-dense")
+        );
+        assert_eq!(detail.steps[0].prompt_source_mode, "reference");
+    }
+
+    #[test]
+    fn initialize_should_migrate_legacy_workflow_schema_before_creating_indexes() {
+        let connection = Connection::open_in_memory().expect("in-memory sqlite");
+        connection
+            .execute_batch(
+                "
+                CREATE TABLE template_bundles (
+                  id TEXT PRIMARY KEY,
+                  title TEXT NOT NULL,
+                  description TEXT NOT NULL DEFAULT '',
+                  category_id TEXT NOT NULL DEFAULT 'custom',
+                  toolchain TEXT NOT NULL,
+                  tags_json TEXT NOT NULL DEFAULT '[]',
+                  source TEXT NOT NULL CHECK (source IN ('built_in', 'user')),
+                  bundle_kind TEXT NOT NULL CHECK (bundle_kind IN ('official', 'personal_example', 'user')),
+                  source_bundle_id TEXT,
+                  favorite INTEGER NOT NULL DEFAULT 0,
+                  is_hidden INTEGER NOT NULL DEFAULT 0,
+                  sort_order INTEGER NOT NULL DEFAULT 0,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                CREATE TABLE template_steps (
+                  id TEXT PRIMARY KEY,
+                  bundle_id TEXT NOT NULL,
+                  step_key TEXT NOT NULL,
+                  title TEXT NOT NULL,
+                  description TEXT NOT NULL DEFAULT '',
+                  prompt_body TEXT NOT NULL,
+                  prompt_render_mode TEXT NOT NULL DEFAULT 'markdown',
+                  trigger_type TEXT NOT NULL DEFAULT 'chat',
+                  copy_mode TEXT NOT NULL DEFAULT 'single',
+                  recommended_order INTEGER NOT NULL DEFAULT 0,
+                  parent_step_id TEXT,
+                  branch_key TEXT,
+                  branch_label TEXT,
+                  next_steps_json TEXT NOT NULL DEFAULT '[]',
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                CREATE TABLE template_variables (
+                  id TEXT PRIMARY KEY,
+                  step_id TEXT NOT NULL,
+                  variable_key TEXT NOT NULL,
+                  label TEXT NOT NULL,
+                  kind TEXT NOT NULL CHECK (kind IN ('text', 'textarea', 'path', 'enum', 'boolean')),
+                  required INTEGER NOT NULL DEFAULT 0,
+                  default_value TEXT NOT NULL DEFAULT '',
+                  options_json TEXT NOT NULL DEFAULT '[]',
+                  help_text TEXT NOT NULL DEFAULT '',
+                  example TEXT NOT NULL DEFAULT '',
+                  validation_rule TEXT NOT NULL DEFAULT '',
+                  sort_order INTEGER NOT NULL DEFAULT 0,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                CREATE TABLE template_profiles (
+                  id TEXT PRIMARY KEY,
+                  title TEXT NOT NULL,
+                  scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+                  repo_path TEXT NOT NULL DEFAULT '',
+                  defaults_json TEXT NOT NULL DEFAULT '{}',
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                CREATE TABLE rendered_history (
+                  id TEXT PRIMARY KEY,
+                  bundle_id TEXT,
+                  step_id TEXT,
+                  profile_id TEXT,
+                  variables_json TEXT NOT NULL DEFAULT '{}',
+                  rendered_body TEXT NOT NULL,
+                  copied_at TEXT NOT NULL
+                );
+                "
+            )
+            .expect("seed legacy workflow schema");
+
+        initialize(&connection).expect("migrate legacy workflow schema");
+
+        let mut stmt = connection
+            .prepare("PRAGMA table_info(template_steps)")
+            .expect("pragma steps");
+        let cols = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("query columns")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect columns");
+        assert!(cols.iter().any(|col| col == "source_prompt_id"));
+        assert!(cols.iter().any(|col| col == "prompt_source_mode"));
+
+        let mut idx_stmt = connection
+            .prepare("PRAGMA index_list(template_steps)")
+            .expect("pragma indexes");
+        let indexes = idx_stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("query indexes")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect indexes");
+        assert!(indexes
+            .iter()
+            .any(|idx| idx == "idx_template_steps_source_prompt"));
+    }
+
+    #[test]
+    fn create_workflow_from_prompts_should_render_latest_prompt_reference() {
+        let connection = seeded_connection();
+        let detail = create_workflow_from_prompts(
+            &connection,
+            CreateWorkflowFromPromptsInput {
+                prompt_ids: vec!["builtin-summary-dense".into()],
+                title: Some("总结引用工作流".into()),
+                description: None,
+                toolchain: None,
+                tags: vec![],
+                favorite: false,
+                save_state: Some("saved".into()),
+            },
+        )
+        .expect("workflow detail");
+        let step = detail.steps.first().expect("step");
+
+        connection
+            .execute(
+                "UPDATE prompts SET body = ?1, updated_at = ?2 WHERE id = ?3",
+                params![
+                    "请阅读 {{artifact_name}} 并输出 3 条结论。",
+                    "2026-03-16T00:00:00Z",
+                    "builtin-summary-dense"
+                ],
+            )
+            .expect("update prompt body");
+
+        let preview = render_step_prompt(
+            &connection,
+            &step.id,
+            serde_json::json!({"artifact_name": "设计文档"}),
+            None,
+        )
+        .expect("preview");
+        assert!(preview.rendered_body.contains("{{artifact_name}}"));
+        assert!(preview.rendered_body.contains("3 条结论"));
     }
 }
