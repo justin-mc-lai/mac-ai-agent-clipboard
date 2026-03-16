@@ -11,7 +11,7 @@
 - [x] `pnpm build` passed
 - [x] `pnpm tauri build` passed
 - [x] Local package artifact verified
-- [ ] GitHub push complete
+- [x] GitHub push complete
 
 ## 验收备注（2026-03-16）
 
@@ -26,6 +26,7 @@
   - `src-tauri/target/release/bundle/macos/AI Agent Clipboard.app`
   - `src-tauri/target/release/bundle/dmg/AI Agent Clipboard_0.2.0_aarch64.dmg`
 - Historical gap audit: `execution/repo-audit-2026-03-16.md`
+- Git push: `origin/main` @ `128cc1a`
 
 ## Sign-off
 

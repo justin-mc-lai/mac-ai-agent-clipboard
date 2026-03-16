@@ -32,7 +32,11 @@
 - Release notes updated: `release/v0.2.0.md`
 - Verification script added: `scripts/verify-v020.sh`
 
+## Git record
+
+- Commit: `128cc1a` (`Add v0.2.0 workflow clipboard`)
+- Push: `origin/main` updated to `128cc1a`
+
 ## Pending evidence
 
-- Git commit / push record
 - Optional UI screenshots for bundle list / preview / variant edit flow
